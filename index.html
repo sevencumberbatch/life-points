@@ -420,6 +420,12 @@
   .auth-card button.primary:hover{opacity:.9}
   .auth-card .auth-err{color:var(--neg);font-size:var(--fs-3);min-height:18px;margin-top:4px}
   .auth-card .auth-set-hint{font-size:var(--fs-2);color:var(--muted);margin-top:12px;line-height:1.5}
+  /* 密码页底部的「低调外观」开关：小、灰、不起眼，但要找得到 */
+  .auth-card .auth-discreet{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:18px;
+    font-size:var(--fs-2);color:var(--muted)}
+  .auth-card .auth-discreet button{width:auto;padding:2px 10px;border:1px solid var(--border);border-radius:999px;
+    background:transparent;color:var(--muted);font-size:var(--fs-2);font-weight:500;line-height:1.7}
+  .auth-card .auth-discreet button.on{border-color:#8a8a8f;color:#2f2f31;background:#f0f0f1}
 
   /* 折叠区块 */
   .section h2{cursor:pointer;user-select:none}
@@ -838,6 +844,53 @@
     70%{opacity:1;transform:translateY(-6px)}100%{opacity:0;transform:translateY(-12px)}}
   /* 只给读屏软件看的播报区 */
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+  /* ===== 低调外观（灰白 + 单字标签）=====
+     目的：公共场合打开时不引人注意。只换皮和文案，不碰数据、计分、同步。
+     这一块放在样式表最后：与 html[data-theme="dark"]、[data-palette] 同权重时以「后出现」为准，
+     所以开着低调模式时即便当前存的是深色主题，也会呈现灰白。 */
+  html[data-discreet="1"]{
+    --bg:#f5f5f6; --card:#ffffff; --border:#e3e3e5; --text:#2f2f31; --muted:#8a8a8f;
+    --panel:#fafafa; --hover:#f0f0f1; --topbar-bg:#f5f5f6;
+    --input-bg:#ffffff; --box-border:#dcdcdf; --mark-bg:#f0f0f1;
+    --chk:#a5a5aa; --chk-line:#d4d4d7;
+    --btn:#5f6368; --btn-hover:#4b4f54; --btn-solid:#5f6368; --btn-solid-hover:#4b4f54;
+    --gold:#6b7076; --neg:#8a8a8f;
+    --fat:#6b7076; --fat-bg:#f4f4f5; --study:#6b7076; --study-bg:#f4f4f5;
+    --skill:#6b7076; --skill-bg:#f4f4f5; --life:#6b7076; --life-bg:#f4f4f5;
+    --weekly:#6b7076; --weekly-bg:#f4f4f5;
+    --full:#6b7076; --full-bg:#f2f2f3; --full-badge-bg:#eaeaec;
+    --gold-1:#8a8f95; --gold-2:#6b7076; --gold-hi:#b8b8bc; --gold-badge-1:#e8e8ea; --gold-badge-2:#cacace;
+    --gold-sheen:#f2f2f3; --gold-ink:#ffffff;
+    --shadow:0 1px 2px rgba(0,0,0,.04);
+    --seg1-bg:#ececee; --seg2-bg:#ececee; --seg3-bg:#ececee;
+  }
+  /* 总积分：只留数字，去掉「总积分」和 G，字号降回正文级 */
+  html[data-discreet="1"] .balance-box{background:var(--card);border:1px solid var(--border);
+    box-shadow:none;color:var(--text);min-height:36px;padding:5px 12px}
+  html[data-discreet="1"] .balance-box .lbl,
+  html[data-discreet="1"] .balance-box .u{display:none}
+  html[data-discreet="1"] .balance-box .val{color:#3a3a3c;font-size:var(--fs-5)}
+  /* 一律不显示 emoji 图标与主题按钮 */
+  html[data-discreet="1"] .ic{display:none}
+  html[data-discreet="1"] #themeBtn{display:none}
+  /* 进度条三段、徽标、勾选全部转灰，不留金红 */
+  html[data-discreet="1"] .cap-bar .seg.s1 .seg-fill{background:#bcbcc0}
+  html[data-discreet="1"] .cap-bar .seg.s2 .seg-fill{background:#a8a8ad}
+  html[data-discreet="1"] .cap-bar .seg.s3 .seg-fill{background:#909095}
+  html[data-discreet="1"] .focus-carry .fc-fill{background:#8c8c91}
+  html[data-discreet="1"] .shop-item button{background:var(--btn);color:#fff;border-color:var(--btn)}
+  html[data-discreet="1"] #authGate{background:#f5f5f6}
+  html[data-discreet="1"] .auth-card h2{color:#2f2f31}
+  /* 积分条上那行「到账梯度：≤50 全额 …」是整套规则里最扎眼的说明，低调模式直接隐掉，只留进度条 */
+  html[data-discreet="1"] .cap-bar .row span:first-child,
+  html[data-discreet="1"] .cap-bar .seg-lock{display:none!important}
+  html[data-discreet="1"] .cap-bar .row{justify-content:flex-end}
+  /* 各板块的规则说明、积分条刻度与图例、页脚署名：都是「一眼看出这是什么系统」的文本，低调模式全部收起 */
+  html[data-discreet="1"] .sub,
+  html[data-discreet="1"] .cap-legend,
+  html[data-discreet="1"] .cap-scale,
+  html[data-discreet="1"] .app-foot{display:none}
 </style>
 </head>
 <body>
@@ -851,11 +904,11 @@
     </div>
     <div class="sr-only" aria-live="polite" id="balLive"></div>
     <div class="day-pts">
-      <div class="chip" id="chipRaw" title="今日原始分（任务含翻倍/日积月累加成 + 周任务 + 里程碑 + 称重 + 无外卖连击），未扣软上限/扣分前"><span id="rawLbl">今日原始</span><b id="rawVal">0</b></div>
-      <div class="chip pos" id="chipDay" title="今日净到账（任务过软上限 + 扣分/救赎 + 周任务 + 里程碑 + 称重 + 无外卖连击 + 转盘直接奖励）"><span id="dayLbl">今日到账</span><b id="dayVal">0</b></div>
-      <div class="chip" id="chipTask" title="本日任务原始分（含经验暴击/精力充沛×2 与日积月累+15% 加成）——与「🎡转盘所得」存在包含关系：翻倍份已含在任务分中，转盘 chip 仅单独标出转盘带来的部分，不会重复入账"><span id="taskLbl">本日任务</span><b id="taskVal">0</b></div>
-      <div class="chip" id="chipWheel" title="当日从转盘获得的所有积分（含翻倍/日积月累加成与直接奖励）"><span>🎡转盘所得</span><b id="wheelVal">0</b></div>
-      <div class="chip" id="chipWeek"><span>本周周任务</span><b id="weekVal">0</b></div>
+      <div class="chip" id="chipRaw" title="今日原始分（任务含翻倍/日积月累加成 + 周任务 + 里程碑 + 称重 + 无外卖连击），未扣软上限/扣分前"><span id="rawLbl" data-dt="原">今日原始</span><b id="rawVal">0</b></div>
+      <div class="chip pos" id="chipDay" title="今日净到账（任务过软上限 + 扣分/救赎 + 周任务 + 里程碑 + 称重 + 无外卖连击 + 转盘直接奖励）"><span id="dayLbl" data-dt="到">今日到账</span><b id="dayVal">0</b></div>
+      <div class="chip" id="chipTask" title="本日任务原始分（含经验暴击/精力充沛×2 与日积月累+15% 加成）——与「🎡转盘所得」存在包含关系：翻倍份已含在任务分中，转盘 chip 仅单独标出转盘带来的部分，不会重复入账"><span id="taskLbl" data-dt="任">本日任务</span><b id="taskVal">0</b></div>
+      <div class="chip" id="chipWheel" title="当日从转盘获得的所有积分（含翻倍/日积月累加成与直接奖励）"><span data-dt="转">🎡转盘所得</span><b id="wheelVal">0</b></div>
+      <div class="chip" id="chipWeek"><span data-dt="周">本周周任务</span><b id="weekVal">0</b></div>
     </div>
     <div class="date-nav">
       <button onclick="shiftDay(-1)">‹</button>
@@ -872,11 +925,11 @@
 
   <!-- 页面导航 -->
   <div class="page-nav">
-    <button class="page-tab active" id="tabMain" onclick="switchPage('main')">📋 积分主页</button>
-    <button class="page-tab" id="tabStats" onclick="switchPage('stats')">📊 统计看板</button>
-    <button class="page-tab" id="tabShop" onclick="switchPage('shop')">🛒 兑换商店</button>
-    <button class="page-tab" id="tabTodo" onclick="switchPage('todo')">📝 便签待办</button>
-    <button class="page-tab" id="tabPacks" onclick="switchPage('packs')">🎫 次数包</button>
+    <button class="page-tab active" id="tabMain" data-dt="主" onclick="switchPage('main')">📋 积分主页</button>
+    <button class="page-tab" id="tabStats" data-dt="统" onclick="switchPage('stats')">📊 统计看板</button>
+    <button class="page-tab" id="tabShop" data-dt="支" onclick="switchPage('shop')">🛒 兑换商店</button>
+    <button class="page-tab" id="tabTodo" data-dt="笔" onclick="switchPage('todo')">📝 便签待办</button>
+    <button class="page-tab" id="tabPacks" data-dt="次" onclick="switchPage('packs')">🎫 次数包</button>
   </div>
 
   <div id="pageMain">
@@ -907,7 +960,7 @@
   <div class="col-main">
   <!-- 主线一 减脂 -->
   <div class="section sec-fat">
-    <h2><span class="ic">🔥</span>主线一 · 减脂攻坚</h2>
+    <h2 data-dt="减"><span class="ic">🔥</span>主线一 · 减脂攻坚</h2>
     <div class="sub">优先级最高 · 全做 51G · 步行达标再加 8G</div>
     <div id="fatTasks"></div>
     <div id="stepInput"></div>
@@ -916,7 +969,7 @@
 
   <!-- 主线二 学业 -->
   <div class="section sec-study">
-    <h2><span class="ic">📘</span>主线二 · 备考冲刺</h2>
+    <h2 data-dt="考"><span class="ic">📘</span>主线二 · 备考冲刺</h2>
     <div class="sub">每 45 分钟专注 +10G · 完课每次 +15G（均不受软上限）</div>
     <div class="counter counter-full">
       <div style="flex:1"><div class="tname">专注听课<span class="full-badge">全额</span></div><div class="tstd" id="study45Std">每 45 分钟 +10G</div></div>
@@ -938,14 +991,14 @@
 
   <!-- 主线三 技能 -->
   <div class="section sec-skill">
-    <h2><span class="ic">🛠️</span>主线三 · 技能养成（弹性）</h2>
+    <h2 data-dt="技"><span class="ic">🛠️</span>主线三 · 技能养成（弹性）</h2>
     <div class="sub">有余力就做，没余力就跳过</div>
     <div id="skillTasks"></div>
   </div>
 
   <!-- 主线四 生活 -->
   <div class="section sec-life">
-    <h2><span class="ic">🧹</span>主线四 · 生活维护</h2>
+    <h2 data-dt="生"><span class="ic">🧹</span>主线四 · 生活维护</h2>
     <div id="lifeTasks1"></div>
     <div class="combo" id="combo-wash">晚间洗漱三项全做额外 +1G（总计10G）<span id="combo-wash-st">未达成</span></div>
     <div id="suppTasks"></div>
@@ -955,7 +1008,7 @@
 
   <!-- 每日签到 · 平台羊毛 -->
   <div class="section">
-    <h2><span class="ic">🧧</span>每日签到 · 平台羊毛</h2>
+    <h2 data-dt="签"><span class="ic">🧧</span>每日签到 · 平台羊毛</h2>
     <div class="sub">每天一轮，签了就拿分 · 门槛低所以每条只 +1G（受软上限）· 不做不扣分 · 平台名自己加自己改</div>
     <div class="pack-input-row">
       <input type="text" id="signinName" placeholder="平台名，随便写，如：京东签到" onkeydown="if(event.key==='Enter')addSignin()">
@@ -968,7 +1021,7 @@
 
   <!-- 杂事：零碎小事，做一件 +1G -->
   <div class="section">
-    <h2><span class="ic">🧩</span>杂事 · 做一件 +1G</h2>
+    <h2 data-dt="杂"><span class="ic">🧩</span>杂事 · 做一件 +1G</h2>
     <div class="sub">零碎小事写进来，做完打勾就 +1G，并自动记入「便签」页 · 每天前 5 件全额，第 6 件起受软上限 · 不做不扣分</div>
     <div class="pack-input-row">
       <input type="text" id="miscInput" placeholder="要做什么？如：取快递 / 交物业费" maxlength="40" onkeydown="if(event.key==='Enter')addMisc()">
@@ -983,7 +1036,7 @@
   <div class="col-side">
   <!-- 周任务 -->
   <div class="section sec-weekly">
-    <h2><span class="ic">📅</span>每周任务</h2>
+    <h2 data-dt="周"><span class="ic">📅</span>每周任务</h2>
     <div class="sub">按自然周累计 · 大扫除与洗晾衣<b>按次计分</b>（做几次得几次）· 区域完成 +10G / 四区全清 +20G 每周最多一次（周任务不走软上限，全额到账）</div>
     <div style="font-size:var(--fs-4);font-weight:600;margin-bottom:6px">🧼 每周清洁</div>
     <div id="scrubRow"></div>
@@ -997,7 +1050,7 @@
 
   <!-- 称重 -->
   <div class="section">
-    <h2><span class="ic">⚖️</span>周日称重结算</h2>
+    <h2 data-dt="重"><span class="ic">⚖️</span>周日称重结算</h2>
     <div class="sub">每周日早晨称重，与上一个周日的体重对比计算积分变动</div>
     <div class="weight-box">
       <div class="fld"><label>基准体重 (kg)</label><input type="number" step="0.1" id="baseWeight" placeholder="待填写"></div>
@@ -1009,14 +1062,14 @@
 
   <!-- 扣分检测（救赎入口已移除，历史日子已登记的救赎仍按原规则抵扣） -->
   <div class="section">
-    <h2><span class="ic">⚖️</span>扣分检测</h2>
+    <h2 data-dt="扣"><span class="ic">⚖️</span>扣分检测</h2>
     <div class="sub">未完成类扣分在当天结束后结算，次日生效</div>
     <div id="penaltyList"></div>
   </div>
 
   <!-- 奖励商店入口：商店本体已挪到「🛒 兑换商店」独立页，这里只留余额与今日统计 -->
   <div class="section">
-    <h2><span class="ic">🛒</span>奖励商店</h2>
+    <h2 data-dt="奖"><span class="ic">🛒</span>奖励商店</h2>
     <div class="sub">用积分兑换，从总余额扣除</div>
     <div class="shop-entry">
       <div class="se-nums" id="shopEntryNums"></div>
@@ -1028,7 +1081,7 @@
 
   <!-- 每日明细：横跨两栏，放在日任务与周任务下方 -->
   <div class="section" id="detailSection">
-    <h2><span class="ic">📋</span>每日明细</h2>
+    <h2 data-dt="明"><span class="ic">📋</span>每日明细</h2>
     <div class="sub">按日期倒序列出每日「获得」与「兑换」明细</div>
     <div class="detail-hint">注：软上限超出 50G 部分按 50% 折算、单日扣分封顶 -10G，已在总余额中计算，此处显示原始明细。</div>
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:var(--fs-3);flex-wrap:wrap">
@@ -1048,13 +1101,13 @@
     <button class="danger" onclick="resetConfirm()">重置全部</button>
     <button id="pwaInstallBtn" class="hidden" onclick="installAppNow()">安装应用</button>
   </div>
-  <div class="note" style="margin-top:14px;text-align:center">人生积分系统 V1.0 · 数据本地存储 · 星伴 ⭐ 为七白搭建</div>
+  <div class="note app-foot" style="margin-top:14px;text-align:center">人生积分系统 V1.0 · 数据本地存储 · 星伴 ⭐ 为七白搭建</div>
   </div><!-- /pageMain -->
 
   <!-- 兑换商店：独立成页，主页只留入口条 -->
   <div id="pageShop" class="hidden">
     <div class="section sec-shop">
-      <h2><span class="ic">🛒</span>兑换商店</h2>
+      <h2 data-dt="奖"><span class="ic">🛒</span>兑换商店</h2>
       <div class="sub">用积分兑换，从总余额扣除 · 当前余额 <b id="shopBal">0</b>G</div>
       <div class="shop-tabs" id="shopTabs"></div>
       <div class="shop-grid" id="shopGrid"></div>
@@ -1068,7 +1121,7 @@
 
     <!-- 统计与记录（原在主页，按「统计」页签归位） -->
     <div class="section">
-      <h2><span class="ic">📊</span>统计与记录</h2>
+      <h2 data-dt="统"><span class="ic">📊</span>统计与记录</h2>
       <div class="stat-grid" id="statGrid"></div>
       <div style="display:flex;align-items:center;gap:10px;margin-top:4px;flex-wrap:wrap">
         <button style="background:var(--btn-solid);color:#fff;border:none;border-radius:6px;padding:5px 12px;cursor:pointer;font-size:var(--fs-3)" onclick="toggleReconcile()">🧮 核对账目</button>
@@ -1087,7 +1140,7 @@
   <div id="pageTodo" class="hidden">
     <!-- 日便签 -->
     <div class="section" id="todoDailySection">
-      <h2><span class="ic">📝</span>日便签 · 每日待办</h2>
+      <h2 data-dt="笔"><span class="ic">📝</span>日便签 · 每日待办</h2>
       <div class="sub">未完成自动滚动到次日 · 切换日期查看不同日的待办 · 做完的杂事会自动记成当日记录</div>
       <div class="todo-nav">
         <button onclick="shiftTodoDay(-1)">‹</button>
@@ -1105,7 +1158,7 @@
 
     <!-- 周便签 -->
     <div class="section" id="todoWeekSection">
-      <h2><span class="ic">📌</span>周便签 · 本周待办</h2>
+      <h2 data-dt="周"><span class="ic">📌</span>周便签 · 本周待办</h2>
       <div class="sub">未完成自动滚动到下周 · 按自然周（周一起）</div>
       <div class="todo-nav">
         <button onclick="shiftTodoWeek(-1)">‹</button>
@@ -1124,7 +1177,7 @@
 
     <!-- 月便签 -->
     <div class="section" id="todoMonthSection">
-      <h2><span class="ic">🗓️</span>月便签 · 本月待办</h2>
+      <h2 data-dt="月"><span class="ic">🗓️</span>月便签 · 本月待办</h2>
       <div class="sub">未完成自动滚动到下月</div>
       <div class="todo-nav">
         <button onclick="shiftTodoMonth(-1)">‹</button>
@@ -1143,7 +1196,7 @@
 
     <!-- 历史便签查询 -->
     <div class="section" id="todoHistorySection">
-      <h2><span class="ic">🔍</span>历史便签查询</h2>
+      <h2 data-dt="查"><span class="ic">🔍</span>历史便签查询</h2>
       <div class="sub">浏览所有未完成和已完成的便签记录</div>
       <div class="history-filter-row">
         <select id="historyScope" onchange="renderTodoHistory()">
@@ -1173,7 +1226,7 @@
 
   <div id="pagePacks" class="hidden">
     <div class="section">
-      <h2><span class="ic">🎫</span>次数包 · 我买过的卡</h2>
+      <h2 data-dt="次"><span class="ic">🎫</span>次数包 · 我买过的卡</h2>
       <div class="sub">按房间收纳你买过的卡，房间里还能再分一层（厨房：粮食 / 调料；浴室：人类洗护 / 非人类洗护） · 剩余 ≤2 会标黄提醒 · 纯记录，不参与积分</div>
       <div class="pack-toolbar">
         <input type="search" id="packSearch" placeholder="搜名称 / 房间 / 分类 / 机构 / 备注"
@@ -5204,13 +5257,17 @@ function showAuthGate(){
   const hasPass=getAccessPass();
   el.classList.remove('hidden');
   el.innerHTML=`<div class="auth-card">
-    <h2>${hasPass?'🔒 请输入访问密码':'🔒 首次设置访问密码'}</h2>
-    <p>${hasPass?'输入密码后进入积分系统':'设置一个密码，以后每次打开需要输入'}</p>
+    <h2>${isDiscreet()?'':'🔒 '}${hasPass?'请输入访问密码':'首次设置访问密码'}</h2>
+    <p>${hasPass?'输入密码后进入':'设置一个密码，以后每次打开需要输入'}</p>
     <input type="password" id="authInput" placeholder="${hasPass?'访问密码':'设置访问密码'}" onkeydown="if(event.key==='Enter')doAuth()">
     <div class="auth-err" id="authErr"></div>
     <button class="primary" onclick="doAuth()">${hasPass?'进入':'设置并进入'}</button>
     ${hasPass?'<div class="auth-set-hint">在备份状态条可修改访问密码</div>':''}
     ${hasPass?'<div style="margin-top:14px"><a href="javascript:void(0)" onclick="resetAccessPass()" style="font-size:12px;color:var(--muted);text-decoration:underline">忘记密码？重置</a></div>':''}
+    <div class="auth-discreet">
+      <span>低调外观</span>
+      <button id="discreetRow" class="${isDiscreet()?'on':''}" onclick="toggleDiscreet()" aria-pressed="${isDiscreet()}"><span id="discreetHint">${isDiscreet()?'已开启':'已关闭'}</span></button>
+    </div>
   </div>`;
   document.getElementById('authInput').focus();
 }
@@ -6356,6 +6413,75 @@ function applyTheme(t){
 }
 function toggleTheme(){applyTheme(THEME_NEXT[getTheme()]||'light')}
 
+/* ============ 低调外观（灰白 + 单字标签） ============
+   为什么单独做一个模式：主界面金红+大数字+「积分/兑换/扣分」这些词，在别人面前打开会很扎眼。
+   开启后：整套配色转灰白、隐藏 emoji、总积分只留数字、各板块标题压成单字。
+   只做「换皮 + 换文案」，不碰数据、计分、同步；关掉立即恢复，连主题都不受影响。
+   状态只存本机（localStorage lpDiscreet），不参与云同步 —— 手机低调、电脑照旧也可以。
+   开关放在访问密码页：那是每次打开的第一屏，也不容易被别人看到你在切什么。 */
+var DISCREET_KEY='lpDiscreet';
+var BASE_TITLE=document.title;
+function isDiscreet(){return localStorage.getItem(DISCREET_KEY)==='1'}
+function applyDiscreet(on){
+  on=!!on;
+  document.documentElement.setAttribute('data-discreet',on?'1':'0');
+  localStorage.setItem(DISCREET_KEY,on?'1':'0');
+  document.title=on?'记录':BASE_TITLE;
+  document.querySelectorAll('[data-dt]').forEach(el=>{
+    const last=el.lastChild;
+    // 第一次处理时把原文记下来（h2 是「图标 span + 文本节点」，只能换最后的文本节点，不能整块 textContent）
+    if(el.dataset.dto===undefined)el.dataset.dto=(last&&last.nodeType===3)?last.nodeValue:el.textContent;
+    if(last&&last.nodeType===3&&el.children.length){
+      last.nodeValue=on?el.dataset.dt:el.dataset.dto;
+    }else{
+      el.textContent=on?el.dataset.dt:el.dataset.dto;
+    }
+  });
+  const hint=document.getElementById('discreetHint');
+  if(hint)hint.textContent=on?'已开启':'已关闭';
+  const box=document.getElementById('discreetRow');
+  if(box)box.classList.toggle('on',on);
+  if(on)discreetSweep();
+}
+/* 关闭时直接刷新：文字（G 单位、emoji）是被就地改写的，逐处还原不可靠，重载最干净 */
+function toggleDiscreet(){
+  if(isDiscreet()){localStorage.setItem(DISCREET_KEY,'0');location.reload();return}
+  applyDiscreet(true);
+}
+/* 去掉文本里的「G」单位和「积分」字样：动态渲染出来的数字（128G、待结算 -5G）没法用 CSS 处理，
+   只能在渲染后扫一遍文本节点。只改 nodeValue，不碰 input 的值，也不会影响用户自己输入的内容。 */
+function discreetSweep(root){
+  if(!isDiscreet())return 0;
+  root=root||document.body;if(!root)return 0;
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);
+  let n,count=0;
+  while((n=w.nextNode())){
+    const p=n.parentNode;if(!p)continue;
+    const tag=p.nodeName;
+    if(tag==='SCRIPT'||tag==='STYLE'||tag==='TEXTAREA'||p.isContentEditable)continue;
+    // 图标容器（.ic 里就是一串 emoji）不能扫：扫掉后关掉低调模式图标就没了
+    if(p.closest&&p.closest('.ic'))continue;
+    const v=n.nodeValue;if(!v)continue;
+    let nv=v;
+    if(nv.indexOf('G')>=0)nv=nv.replace(/(\d)\s*G(?![A-Za-z])/g,'$1');
+    if(nv.indexOf('积分')>=0)nv=nv.replace(/积分/g,'');
+    nv=nv.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{20E3}]/gu,'');
+    if(nv!==v){n.nodeValue=nv;count++}
+  }
+  return count;
+}
+/* render / switchPage 会重建页面 DOM，所以给它们装一层「渲染完补扫一次」的包装 */
+(function hookSweep(){
+  if(typeof render==='function'){
+    const _r=render;
+    render=function(){const v=_r.apply(this,arguments);try{discreetSweep()}catch(e){}return v};
+  }
+  if(typeof switchPage==='function'){
+    const _s=switchPage;
+    switchPage=function(){const v=_s.apply(this,arguments);try{discreetSweep()}catch(e){}return v};
+  }
+})();
+
 /* ============ 统计看板 ============ */
 function renderStatsPage(){
   const el=document.getElementById('statsBody');
@@ -6445,6 +6571,9 @@ function initTodoSystem(){
 installPWA();
 load();
 applyTheme(getTheme());
+applyDiscreet(isDiscreet());
+// 底部 tabbar 等节点在本脚本之后才解析，DOM 就绪后再套一次（幂等：原文已缓存）
+document.addEventListener('DOMContentLoaded',()=>applyDiscreet(isDiscreet()));
 document.getElementById('datePick').value=curDate;
 // 日期选择器：清空（用户按 Esc 或删掉日期）时 e.target.value===''，
 // 若不 guard 会把 curDate 置为 ''，之后所有打卡都写进 DB.days[''] 这一天 —— 静默串数据且很难发现。
@@ -6476,11 +6605,11 @@ if(isAuthed()){
 
 <!-- 移动端底部导航栏：手机上常驻，单手即可切换三个页面 -->
 <nav class="tabbar" id="tabbar" aria-label="页面导航">
-  <button class="tab active" id="navMain" onclick="switchPage('main')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.8-5.1 2.8 1-5.7-4.1-4 5.7-.8z"/></svg></span><span>积分</span></button>
-  <button class="tab" id="navStats" onclick="switchPage('stats')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16"/><path d="M7 20v-6M12 20v-9M17 20v-4"/></svg></span><span>统计</span></button>
-  <button class="tab" id="navShop" onclick="switchPage('shop')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h13l-1 12h-11z"/><path d="M9 8a3 3 0 0 1 6 0"/></svg></span><span>兑换</span></button>
-  <button class="tab" id="navTodo" onclick="switchPage('todo')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h8l6 6v10H5z"/><path d="M13 4v6h6"/><path d="M8 14h7M8 17h5"/></svg></span><span>便签</span></button>
-  <button class="tab" id="navPacks" onclick="switchPage('packs')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M9 7v10"/></svg></span><span>次数</span></button>
+  <button class="tab active" id="navMain" onclick="switchPage('main')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.8-5.1 2.8 1-5.7-4.1-4 5.7-.8z"/></svg></span><span data-dt="主">积分</span></button>
+  <button class="tab" id="navStats" onclick="switchPage('stats')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16"/><path d="M7 20v-6M12 20v-9M17 20v-4"/></svg></span><span data-dt="统">统计</span></button>
+  <button class="tab" id="navShop" onclick="switchPage('shop')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h13l-1 12h-11z"/><path d="M9 8a3 3 0 0 1 6 0"/></svg></span><span data-dt="支">兑换</span></button>
+  <button class="tab" id="navTodo" onclick="switchPage('todo')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h8l6 6v10H5z"/><path d="M13 4v6h6"/><path d="M8 14h7M8 17h5"/></svg></span><span data-dt="笔">便签</span></button>
+  <button class="tab" id="navPacks" onclick="switchPage('packs')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M9 7v10"/></svg></span><span data-dt="次">次数</span></button>
 </nav>
 </body>
 </html>
