@@ -139,6 +139,12 @@
   .focus-carry .fc-reset{margin-left:8px;background:transparent;border:1px solid var(--border);color:var(--muted);font-size:var(--fs-1);font-weight:600;border-radius:5px;padding:1px 7px;cursor:pointer;opacity:.8;line-height:1.4}
   .focus-carry .fc-reset:hover{opacity:1;background:var(--hover)}
   #focusPill{position:fixed;right:10px;top:50%;transform:translateY(-50%);z-index:999;cursor:pointer;background:var(--card);border:1px solid var(--btn);border-radius:14px;padding:14px 20px;display:flex;align-items:center;gap:8px;min-width:150px}
+  .grow-float{position:fixed;right:12px;bottom:calc(16px + var(--sab) + var(--tabbar-h));z-index:998;cursor:grab;background:var(--card);border:1px solid var(--btn);border-radius:50%;width:62px;height:62px;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 14px rgba(0,0,0,.20);transition:transform .15s,box-shadow .15s;touch-action:none;user-select:none;-webkit-user-select:none}
+  .grow-float.gf-drag{cursor:grabbing;transform:scale(1.12);box-shadow:0 6px 22px rgba(0,0,0,.30)}
+  .grow-float .gf-face{font-size:30px;line-height:1;display:block}
+  .grow-float .gf-lv{position:absolute;right:-4px;bottom:-4px;min-width:20px;height:20px;padding:0 4px;border-radius:10px;background:#e0524d;color:#fff;font-size:11px;font-weight:700;line-height:20px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.25);box-sizing:border-box}
+  .grow-float:hover{transform:scale(1.08)}
+  .grow-float-card{position:fixed;right:10px;bottom:calc(80px + var(--sab) + var(--tabbar-h));z-index:997;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;width:240px;box-shadow:0 8px 30px rgba(0,0,0,.22)}
   #focusPill .fp-name{font-size:var(--fs-4);color:var(--muted);margin-bottom:4px;text-align:center}
   #focusPill .fp-time{font-size:var(--fs-timer);font-weight:600;color:var(--btn);font-variant-numeric:tabular-nums;margin-bottom:10px;line-height:1.1;text-align:center}
   #focusPill .fp-bar{height:6px;background:var(--card);border:1px solid var(--border);border-radius:4px;overflow:hidden;margin-bottom:8px;display:none}
@@ -454,6 +460,11 @@
   .step-zone .step-row input::placeholder{color:var(--muted)}
   .step-status{font-size:var(--fs-3);color:var(--muted);white-space:nowrap}
   .step-status.ok{color:var(--muted);font-weight:600}
+  .step-miles{display:flex;justify-content:space-between;margin-top:8px;padding:0 2px}
+  .step-miles .mile{font-size:var(--fs-1);color:var(--muted);position:relative}
+  .step-miles .mile.hit{color:var(--full);font-weight:600}
+  .step-track{height:6px;border-radius:3px;background:var(--panel);margin-top:6px;overflow:hidden}
+  .step-fill{height:100%;background:var(--full);border-radius:3px;transition:width .3s}
 
   /* 工间操格子：4 列等宽网格，列内纵向排列，窄屏只缩字号不挤压 */
   .gjc-grid{display:flex;gap:6px;flex-wrap:nowrap}
@@ -930,6 +941,7 @@
     <button class="page-tab" id="tabShop" data-dt="支" onclick="switchPage('shop')">🛒 兑换商店</button>
     <button class="page-tab" id="tabTodo" data-dt="笔" onclick="switchPage('todo')">📝 便签待办</button>
     <button class="page-tab" id="tabPacks" data-dt="次" onclick="switchPage('packs')">🎫 次数包</button>
+    <button class="page-tab" id="tabGrow" data-dt="我" onclick="switchPage('grow')">🌟 养成自己</button>
   </div>
 
   <div id="pageMain">
@@ -1223,6 +1235,8 @@
       <button class="danger" onclick="clearAllTodoPages()">清空全部便签</button>
     </div>
   </div>
+
+  <div id="pageGrow" class="hidden"></div>
 
   <div id="pagePacks" class="hidden">
     <div class="section">
@@ -1535,7 +1549,7 @@ function load(){try{const r=localStorage.getItem(KEY);if(r){DB=JSON.parse(r);
    背景：曾因手机 PWA/浏览器缓存了旧 index.html，导致统计区渲染异常（兑换记录"对不上"）。
    此后每次发布新版本递增 APP_VERSION；用户打开时若发现版本变化，提示完全关闭重开，
    确保跑的是最新代码，避免旧缓存残留造成同类显示问题。 */
-const APP_VERSION='2026-11-30-58';
+const APP_VERSION='2026-12-01-63';
 try{
   const lastVer=localStorage.getItem('lpVer');
   if(lastVer&&lastVer!==APP_VERSION){
@@ -2836,8 +2850,35 @@ const FAT=[
   {k:'earlyRise',n:'早起',std:'7:30前起床，无回笼觉',pts:5},
 ];
 /* 步行步数：输入数字自动判档，走全额渠道不受软上限（6000步 +5G / 8000步 +8G，取最高档） */
-function stepTierOf(n){n=Math.max(0,parseInt(n,10)||0);if(n>=8000)return{steps:8000,pts:8};if(n>=6000)return{steps:6000,pts:5};return{steps:0,pts:0}}
+function stepTierOf(n){n=Math.max(0,parseInt(n,10)||0);let steps=0,pts=0;for(const t of STEP_TIERS){if(n>=t.at){steps=t.at;pts+=2;}}if(steps>=10000)pts+=2;return{steps,pts}}
+const STEP_TIERS=[{at:2000},{at:4000},{at:6000},{at:8000},{at:10000}];
 function stepPts(d){return stepTierOf(d.c&&d.c.steps).pts}
+function stepNextMilestone(n){n=Math.max(0,parseInt(n,10)||0);for(const t of STEP_TIERS){if(n<t.at)return t.at;}return null}
+/* ============ 运动连续打卡（连击）============ */
+function isExerciseDay(d){
+  if(!d)return false;
+  if((d.c&&d.c.steps||0)>=6000)return true;
+  if(gjcDone(d)>=GJC_CUPS)return true;
+  if(d.t&&(d.t.neckExercise||d.t.lumbar||d.t.ulnarNerve))return true;
+  if(d.t&&(d.t.exercise15||d.t.exercise30))return true;
+  return false;
+}
+const EX_STREAK_TARGET=7;
+const EX_STREAK_BONUS=3;
+function prevDayKey(k){const d=new Date(k+'T00:00:00+08:00');d.setDate(d.getDate()-1);return fmt(d)}
+function exStreakBonusFor(k){
+  const d=getDay(k);
+  if(!isExerciseDay(d))return 0;
+  let cnt=0;let cur=k;
+  while(true){
+    const dd=getDay(cur);
+    if(isExerciseDay(dd)){cnt++;cur=prevDayKey(cur);}
+    else break;
+    if(cnt>90)break;
+  }
+  return cnt>=EX_STREAK_TARGET?EX_STREAK_BONUS:0;
+}
+
 const WATER_CUPS=8;
 const WATER_PTS_PER_CUP=1;
 function waterCupsDone(d){if(d.t.water===true)return WATER_CUPS;let n=0;for(let i=1;i<=WATER_CUPS;i++){if(d.t['water'+i])n++}return n}
@@ -3432,6 +3473,7 @@ function dayCapBreakdown(k){
   const dc=(d.c.studyDone||0); full+=dc*15; if(dc>0&&taskMult('studyDone',k)>1)bonus+=15;
   STUDY.forEach(t=>{if(d.t[t.k])reg(t.k,t.pts,true)});
   full+=stepPts(d);
+  full+=exStreakBonusFor(k); // 运动连击加成（连续7天+3G，全额）
   let buff30=0;
   if(DB.dayBuff30&&DB.dayBuff30[k])buff30=Math.round((normal+full)*DAY_BUFF_RATE);
   return {normal,full,bonus,buff30};
@@ -3719,6 +3761,7 @@ function render(){
   if(!document.getElementById('pageStats').classList.contains('hidden'))renderStatsPage();
   if(!document.getElementById('pagePacks').classList.contains('hidden'))renderPacks();
   renderFocusPill();
+  if(typeof renderGrowFloat==='function')renderGrowFloat();
   if(typeof renderSyncWarn==='function')renderSyncWarn();
 }
 /* 总积分显示：数值变化时右上角飘出 +N/-N，并把数字从旧值滚到新值（约 0.38s）。
@@ -3845,36 +3888,75 @@ function renderFat(){
   document.getElementById('waterCups').innerHTML=cupsHtml;
   // 步行步数 - 输入数字自动判档（全额渠道，金色）
   const st=stepTierOf(d.c.steps||0);
+  const curSteps=d.c.steps||0;
+  const nm=stepNextMilestone(curSteps);
+  const progPct=Math.min(100,Math.round(curSteps/10000*100));
   const statusHtml=st.pts>0
-    ?'<span class="step-status ok" id="stepStatus">✅ 达标 '+st.steps+' 步档</span>'
-    :'<span class="step-status" id="stepStatus">未达标（需 ≥6000 步）</span>';
+    ?'<span class="step-status ok" id="stepStatus">✅ 已达标 '+st.steps+' 步（+'+st.pts+'G）</span>'
+    :'<span class="step-status" id="stepStatus">'+(nm?'下一档 '+nm+' 步':'已满档')+'</span>';
+  const mileHtml='<div class="step-miles" id="stepMiles">'+STEP_TIERS.map(function(t){return '<span class="mile'+(curSteps>=t.at?' hit':'')+'">'+t.at+'</span>'}).join('')+'</div>'+
+    '<div class="step-track"><div class="step-fill" id="stepFill" style="width:'+progPct+'%"></div></div>';
   const stepHtml='<div class="zone step-zone">'
     +'<div class="zone-head"><span class="zn">🚶 步行步数 <span class="full-badge">全额</span></span>'
-    +'<span class="zstat" style="color:var(--full)">6000 步 +5G · 8000 步 +8G</span></div>'
+    +'<span class="zstat" style="color:var(--full)">每 2000 步 +2 · 10000 步满 12</span>'
+    +'<span class="zstat" id="exStreakBadge" style="color:var(--full)"></span></div>'
     +'<div class="zone-tasks" style="width:100%"><div class="step-row">'
-    +'<input type="number" id="stepInputVal" min="0" step="100" inputmode="numeric" placeholder="今天走了多少步？输入数字自动判档" value="'+(d.c.steps||'')+'" oninput="stepPreview()" onchange="stepSave()">'
+    +'<input type="number" id="stepInputVal" min="0" step="100" inputmode="numeric" placeholder="今天走了多少步？输入数字自动判档" value="'+(curSteps||'')+'" oninput="stepPreview()" onchange="stepSave()">'
     +statusHtml
     +'<span class="tpts" id="stepPtsShown" style="color:var(--full);min-width:44px;text-align:right">+'+(st.pts||0)+'G</span>'
-    +'</div></div></div>';
+    +'</div>'+mileHtml+'</div></div>';
   document.getElementById('stepInput').innerHTML=stepHtml;
+  renderExStreak();
+  renderGrowFloat();
 }
-// 步数实时预览（不写库不重渲染，避免输入框失焦）
+function renderExStreak(){
+  const el=document.getElementById('exStreakBadge');if(!el)return;
+  let n=0;let k=curDate;
+  if(isExerciseDay(getDay(k))){while(true){if(isExerciseDay(getDay(k))){n++;k=prevDayKey(k);}else break;if(n>90)break;}}
+  if(n>=EX_STREAK_TARGET){el.textContent='🔥 连续运动 '+n+' 天 · 今日 +'+EX_STREAK_BONUS+'G';}
+  else if(n>0){el.textContent='🔥 连续运动 '+n+' 天（再 '+Math.max(0,EX_STREAK_TARGET-n)+' 天 +'+EX_STREAK_BONUS+'G）';}
+  else{el.textContent='';}
+}
 function stepPreview(){
   const el=document.getElementById('stepInputVal');if(!el)return;
   const t=stepTierOf(el.value);
   const st=document.getElementById('stepStatus');
   const ps=document.getElementById('stepPtsShown');
-  if(st)st.textContent=t.pts>0?'✅ 达标 '+t.steps+' 步档':'未达标（需 ≥6000 步）';
+  const _nm=stepNextMilestone(el.value);
+  if(st)st.textContent=t.pts>0?'✅ 已达标 '+t.steps+' 步（+'+t.pts+'G）':(_nm?'下一档 '+_nm+' 步':'已满档');
   if(st)st.className='step-status'+(t.pts>0?' ok':'');
   if(ps)ps.textContent='+'+(t.pts||0)+'G';
+  const fill=document.getElementById('stepFill');const miles=document.getElementById('stepMiles');
+  const v=Math.max(0,parseInt(el.value,10)||0);
+  if(fill)fill.style.width=Math.min(100,Math.round(v/10000*100))+'%';
+  if(miles){const spans=miles.children;for(let i=0;i<spans.length;i++){spans[i].className='mile'+(v>=STEP_TIERS[i].at?' hit':'');}}
 }
-// 步数保存（回车/失焦触发）
 function stepSave(){
   const el=document.getElementById('stepInputVal');if(!el)return;
-  const n=Math.max(0,parseInt(el.value||'0',10)||0); // clamp 负数/NaN，防脏值入库
+  const n=Math.max(0,parseInt(el.value||'0',10)||0);
   const d=touchDay(curDate);
+  const before=d.c.steps||0;
   d.c.steps=n;
-  save();render();
+  save();
+  const beforeTier=stepTierOf(before),afterTier=stepTierOf(n);
+  if(afterTier.steps>beforeTier.steps){showStepMilestone(afterTier.steps,afterTier.pts,beforeTier.steps);}
+  render();
+}
+function showStepMilestone(steps,pts,prevSteps){
+  const names={2000:'起步走',4000:'健步走',6000:'健行者',8000:'健走达人',10000:'万步达人'};
+  const label=names[steps]||(steps+' 步');
+  const ov=document.createElement('div');
+  ov.className='pick-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:500;display:flex;align-items:center;justify-content:center;padding:16px';
+  const box=document.createElement('div');
+  box.style.cssText='background:var(--card);color:var(--card-foreground);border-radius:16px;border:1px solid var(--border);max-width:360px;width:100%;padding:28px 24px;text-align:center;box-shadow:0 8px 40px rgba(0,0,0,.25)';
+  box.innerHTML='<div style="font-size:44px;line-height:1;margin-bottom:12px">🎉</div>'
+    +'<div style="font-size:20px;font-weight:600;margin-bottom:6px">'+label+' · '+steps+' 步</div>'
+    +'<div style="font-size:14px;color:var(--muted);margin-bottom:16px">累计步数积分 +'+pts+'G（每 2000 步 +2）</div>'
+    +'<div style="font-size:13px;color:var(--muted);margin-bottom:20px">从 '+prevSteps+' 步前进到 '+steps+' 步，身体又强壮了一点 💪</div>'
+    +'<button onclick="this.closest(\'.pick-ov\').remove()" style="padding:10px 24px;border-radius:10px;border:1px solid var(--border);background:var(--secondary);color:var(--secondary-foreground);font-size:14px;cursor:pointer">太棒了，继续！</button>';
+  ov.appendChild(box);
+  document.body.appendChild(ov);
 }
 function renderStudy(){
   const d=getDay(curDate);
@@ -6377,29 +6459,309 @@ function initCollapse(){
 
 /* ============ 页面切换 ============ */
 function switchPage(p){
-  const page=(p==='todo'||p==='stats'||p==='packs'||p==='shop')?p:'main';
+  const page=(p==='todo'||p==='stats'||p==='packs'||p==='shop'||p==='grow')?p:'main';
   const main=document.getElementById('pageMain');
   const todo=document.getElementById('pageTodo');
   const stats=document.getElementById('pageStats');
   const packs=document.getElementById('pagePacks');
   const shopP=document.getElementById('pageShop');
+  const growP=document.getElementById('pageGrow');
   // 顶部 tab 与底部导航栏（移动端）同步高亮
-  const TABS={main:['tabMain','navMain'],todo:['tabTodo','navTodo'],stats:['tabStats','navStats'],packs:['tabPacks','navPacks'],shop:['tabShop','navShop']};
-  [main,todo,stats,packs,shopP].forEach(el=>{if(el)el.classList.add('hidden')});
+  const TABS={main:['tabMain','navMain'],todo:['tabTodo','navTodo'],stats:['tabStats','navStats'],packs:['tabPacks','navPacks'],shop:['tabShop','navShop'],grow:['tabGrow']};
+  [main,todo,stats,packs,shopP,growP].forEach(el=>{if(el)el.classList.add('hidden')});
   Object.keys(TABS).forEach(k=>TABS[k].forEach(id=>{
     const el=document.getElementById(id);if(el)el.classList.remove('active');
   }));
   TABS[page].forEach(id=>{const el=document.getElementById(id);if(el)el.classList.add('active')});
-  const panel=page==='todo'?todo:page==='stats'?stats:page==='packs'?packs:(page==='shop'?shopP:main);
+  const panel=page==='todo'?todo:page==='stats'?stats:page==='packs'?packs:(page==='shop'?shopP:(page==='grow'?growP:main));
   if(panel)panel.classList.remove('hidden');
   if(page==='todo')renderAllTodos();
   else if(page==='stats')renderStatsPage();
   else if(page==='packs')renderPacks();
   else if(page==='shop')renderShop();
+  else if(page==='grow')renderGrow();
   else render();
   // 切页回到顶部，并让可能因滚动而收起的顶栏复位
   try{window.scrollTo({top:0,behavior:'smooth'})}catch(e){try{window.scrollTo(0,0)}catch(e2){}}
 }
+
+/* ============ 养成自己（红蓝双条版） ============ */
+// 红条 = 动/锻炼（消耗），蓝条 = 养/恢复（保养）。两条都满才是健康的一天。
+function growBars(today){
+  const d=today||getDay(curDate);
+  // 红条：步数达标 / 工间操全勤 / 运动15 / 运动30
+  let red=0,redTotal=4;
+  if((d.c&&d.c.steps||0)>=6000)red++;
+  if(gjcDone(d)>=GJC_CUPS)red++;
+  if(d.t&&d.t.exercise15)red++;
+  if(d.t&&d.t.exercise30)red++;
+  // 蓝条：颈椎/腰椎/尺神经/喝水8杯/冥想/照灯3格/洗脸/刷牙/洗澡/补剂全吃/不吃外卖/擦药膏
+  let blue=0,blueTotal=12;
+  if(d.t&&d.t.neckExercise)blue++;
+  if(d.t&&d.t.lumbar)blue++;
+  if(d.t&&d.t.ulnarNerve)blue++;
+  if(waterCupsDone(d)>=8)blue++;
+  if(d.t&&d.t.meditate)blue++;
+  if(lampDone(d)>=3)blue++;
+  if(d.t&&d.t.faceWash)blue++;
+  if(d.t&&d.t.brushTeeth)blue++;
+  if(d.t&&d.t.shower)blue++;
+  if(d.t&&d.t.suppMorn&&d.t.suppNoon&&d.t.suppAfternoon&&d.t.suppEve&&d.t.suppBed)blue++;
+  if(d.t&&d.t.noTakeout)blue++;
+  if(d.t&&d.t.ointment)blue++;
+  return {red,redTotal,blue,blueTotal};
+}
+// 等级：按「累计获得积分」增长（取实际赚到的积分，不含兑换消耗）
+const GROW_LV_THRESHOLDS=[0,50,150,350,700,1200,2000];
+function growEarnTotal(){
+  try{
+    let sum=0;
+    Object.keys(DB.days).forEach(function(k){
+      if(isBlankDay(k))return;
+      sum+=dayContribution(k);
+    });
+    return Math.round(sum*10)/10;
+  }catch(e){ return 0; }
+}
+function growLevel(){
+  const earn=growEarnTotal();
+  let lv=0;
+  for(let i=0;i<GROW_LV_THRESHOLDS.length;i++){
+    if(earn>=GROW_LV_THRESHOLDS[i])lv=i;
+  }
+  return lv;
+}
+function growProgressHtml(earn,lv){
+  const next=lv+1;
+  if(next>=GROW_LV_THRESHOLDS.length){ return '<div style="margin-top:8px;font-size:12px;color:var(--muted)">累计获得 '+earn+'G · 已达最高级 🏆</div>'; }
+  const cur=GROW_LV_THRESHOLDS[lv], target=GROW_LV_THRESHOLDS[next];
+  const remain=Math.max(0,target-earn);
+  const pct=Math.min(100, Math.round((earn-cur)/(target-cur)*100));
+  return '<div style="margin-top:8px">'
+    +'<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px"><span>累计获得 '+earn+'G</span><span>下一级 '+target+'G（还差 '+remain+'G）</span></div>'
+    +'<div style="height:6px;background:var(--panel);border-radius:3px;overflow:hidden"><div style="height:100%;background:#ffb84d;width:'+pct+'%;border-radius:3px"></div></div>'
+    +'</div>';
+}
+const GROW_LV_NAMES=['久坐小透明','起步动起来','常动者','健步者','运动达人','自律高手','活力满格'];
+function growLevelName(lv){return GROW_LV_NAMES[Math.min(lv,GROW_LV_NAMES.length-1)]}
+// 表情：随等级从😴到😄到😎（0级最蔫，6级最精神）
+const GROW_FACES=['😴','🙂','😊','😃','😄','😁','🤩'];
+function growFace(lv){return GROW_FACES[Math.min(lv,GROW_FACES.length-1)]}
+// 小人：像素身体 + 真实比例成长（等级越高越挺拔、肩越宽、颜色越暖）+ 表情 + 红蓝双条
+function growFigureSvg(lv,red,blue,redTotal,blueTotal){
+  const palettes=['#9aa4b2','#8b96a8','#6f8f9f','#4fa3a8','#3fb98a','#2fbf7a','#ffb84d'];
+  const c=palettes[Math.min(lv,palettes.length-1)];
+  const glow=lv>=5?'<circle cx="60" cy="44" r="30" fill="'+c+'" opacity="0.15"/>':'';
+  const slouch=Math.max(0,6-lv)*2;
+  const shoulder=14+lv*2;
+  const armW=3+Math.floor(lv/2);
+  const legW=3+Math.floor(lv/2);
+  const headY=22+slouch;
+  const bodyTop=34+slouch;
+  const face=growFace(lv);
+  // 红蓝双条：画在小人脚下
+  const redPct=redTotal?Math.round(red/redTotal*100):0;
+  const bluePct=blueTotal?Math.round(blue/blueTotal*100):0;
+  const bars='<rect x="30" y="112" width="60" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
+    +'<rect x="30" y="112" width="'+(60*redPct/100)+'" height="5" rx="2.5" fill="#ef5350"/>'
+    +'<rect x="30" y="120" width="60" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
+    +'<rect x="30" y="120" width="'+(60*bluePct/100)+'" height="5" rx="2.5" fill="#42a5f5"/>';
+  return '<svg viewBox="0 0 120 132" width="120" height="132" aria-hidden="true">'
+    +glow
+    +'<g>'
+    +'<circle cx="60" cy="'+headY+'" r="9" fill="'+c+'"/>'
+    +'<rect x="'+(60-shoulder/2)+'" y="'+bodyTop+'" width="'+shoulder+'" height="30" rx="4" fill="'+c+'"/>'
+    +'<rect x="'+(60-shoulder/2-armW)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+c+'"/>'
+    +'<rect x="'+(60+shoulder/2)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+c+'"/>'
+    +'<rect x="'+(60-legW-2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+c+'"/>'
+    +'<rect x="'+(60+2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+c+'"/>'
+    +'</g>'
+    +bars
+    +'</svg>';
+}
+// 小人表情文字（悬浮球用）
+function growFaceText(lv){return growFace(lv)}
+function growTrendHtml(){
+  const keys=[];const now=new Date();
+  for(let i=6;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);keys.push(fmt(d));}
+  const vals=keys.map(function(k){const dd=DB.days[k];return dd?(dd.c&&dd.c.steps||0):0;});
+  const max=Math.max(1000,Math.max.apply(null,vals));
+  return '<div style="display:flex;gap:8px;align-items:flex-end">'+keys.map(function(k,i){
+    const v=vals[i];const h=Math.round(v/max*100);
+    return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px">'
+      +'<div style="font-size:11px;color:var(--muted)">'+(v>0?v:'')+'</div>'
+      +'<div style="width:100%;height:70px;display:flex;align-items:flex-end;justify-content:center">'
+      +'<div style="width:60%;max-width:28px;background:'+(v>0?'var(--full)':'var(--panel)')+';height:'+Math.max(4,h)+'%;border-radius:4px 4px 0 0"></div></div>'
+      +'<div style="font-size:11px;color:var(--muted)">'+k.slice(5)+'</div></div>';
+  }).join('')+'</div>';
+}
+function growReportHtml(){
+  const today=getDay(curDate);
+  const bars=growBars(today);
+  const steps=(today.c&&today.c.steps||0);
+  const lines=[];
+  if(bars.red>=bars.redTotal)lines.push('今天的锻炼拉满了 💪');
+  else if(bars.red>0)lines.push('锻炼进行中，还差 '+(bars.redTotal-bars.red)+' 项达标');
+  else lines.push('今天还没动，起来活动一下吧');
+  if(bars.blue>=bars.blueTotal)lines.push('恢复保养也做到位了，状态很好 ✨');
+  else if(bars.blue>0)lines.push('恢复做了 '+(bars.blue)+' 项，再补 '+(bars.blueTotal-bars.blue)+' 项更精神');
+  else lines.push('记得补水、拉伸、冥想，养好身体');
+  if(steps>=10000)lines.push('今天走了 '+steps+' 步，突破万步 🔥');
+  return lines.map(function(l){return '<div style="font-size:13px;color:var(--text);line-height:1.7">· '+l+'</div>'}).join('');
+}
+// 双条 HTML（看板 + 悬浮卡片共用）
+function growBarsHtml(){
+  const today=getDay(curDate);
+  const b=growBars(today);
+  const rp=b.redTotal?Math.round(b.red/b.redTotal*100):0;
+  const bp=b.blueTotal?Math.round(b.blue/b.blueTotal*100):0;
+  return '<div style="margin-top:14px">'
+    +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">'
+    +'<span style="font-size:12px;color:#ef5350;font-weight:600;min-width:32px">红条</span>'
+    +'<span style="font-size:12px;color:var(--muted)">动/锻炼</span>'
+    +'<div style="flex:1;height:8px;background:var(--panel);border-radius:4px;overflow:hidden"><div style="height:100%;background:#ef5350;width:'+rp+'%;border-radius:4px"></div></div>'
+    +'<span style="font-size:12px;color:var(--muted)">'+b.red+'/'+b.redTotal+'</span>'
+    +'</div>'
+    +'<div style="display:flex;align-items:center;gap:8px">'
+    +'<span style="font-size:12px;color:#42a5f5;font-weight:600;min-width:32px">蓝条</span>'
+    +'<span style="font-size:12px;color:var(--muted)">养/恢复</span>'
+    +'<div style="flex:1;height:8px;background:var(--panel);border-radius:4px;overflow:hidden"><div style="height:100%;background:#42a5f5;width:'+bp+'%;border-radius:4px"></div></div>'
+    +'<span style="font-size:12px;color:var(--muted)">'+b.blue+'/'+b.blueTotal+'</span>'
+    +'</div>'
+    +'</div>';
+}
+function renderGrow(){
+  const el=document.getElementById('pageGrow');if(!el)return;
+  const lv=growLevel();
+  const lvName=growLevelName(lv);
+  const today=getDay(curDate);
+  const b=growBars(today);
+  const todaySteps=(today.c&&today.c.steps||0);
+  const earn=growEarnTotal();
+  const nextName=(lv+1)<GROW_LV_NAMES.length?('下一级：'+GROW_LV_NAMES[lv+1]):'已达最高级';
+  const earnHtml=growProgressHtml(earn,lv);
+  el.innerHTML='<div style="padding:16px 0">'
+    +'<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">'
+    +'<div style="flex:1;min-width:220px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;text-align:center">'
+    +'<div style="font-size:13px;color:var(--muted);margin-bottom:8px">等级 '+lv+' · '+lvName+'</div>'
+    +growFigureSvg(lv,b.red,b.blue,b.redTotal,b.blueTotal)
+    +'<div style="font-size:15px;font-weight:600;margin-top:8px">'+growFace(lv)+' '+lvName+'</div>'
+    +'<div style="font-size:12px;color:var(--muted);margin-top:4px">'+nextName+'</div>'
+    +earnHtml
+    +growBarsHtml()
+    +'<div style="margin-top:12px;font-size:12px;color:var(--muted)">皮肤：像素小人</div>'
+    +'</div>'
+    +'<div style="flex:2;min-width:260px;display:flex;flex-direction:column;gap:16px">'
+    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
+    +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">今日状态</div>'
+    +growReportHtml()
+    +'<div style="margin-top:12px;display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)">'
+    +'<div>今日步数 <b style="color:var(--text)">'+todaySteps+'</b></div>'
+    +'<div>喝水 <b style="color:var(--text)">'+waterCupsDone(today)+'</b>/8 杯</div>'
+    +'</div></div>'
+    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
+    +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">近 7 天步数</div>'
+    +growTrendHtml()
+    +'</div>'
+    +'</div>'
+    +'</div>'
+    +'</div>';
+}
+// 悬浮球：常驻显示小人表情 + 等级，点击弹简化卡片
+function renderGrowFloat(){
+  const el=document.getElementById('growFloat');if(!el)return;
+  const lv=growLevel();
+  const face=growFace(lv);
+  const lvName=growLevelName(lv);
+  el.innerHTML='<span class="gf-face">'+face+'</span>'
+    +'<span class="gf-lv">'+lv+'</span>';
+  el.title=face+' '+lvName+' · Lv.'+lv+'（点击查看，长按拖动）';
+  el.style.display='flex';
+  // 卡片若已打开，同步刷新内容，保证打卡后实时更新
+  const card=document.getElementById('growFloatCard');
+  if(card&&card.style.display!=='none'){ _renderGrowFloatCard(card); }
+}
+function _renderGrowFloatCard(card){
+  if(!card)return;
+  const lv=growLevel();
+  const lvName=growLevelName(lv);
+  const today=getDay(curDate);
+  const b=growBars(today);
+  const todaySteps=(today.c&&today.c.steps||0);
+  const earn=growEarnTotal();
+  card.innerHTML='<div style="font-size:14px;font-weight:600;margin-bottom:10px">'+growFace(lv)+' '+lvName+' · Lv.'+lv+'</div>'
+    +'<div style="text-align:center;margin-bottom:10px">'+growFigureSvg(lv,b.red,b.blue,b.redTotal,b.blueTotal)+'</div>'
+    +growBarsHtml()
+    +'<div style="margin-top:10px;display:flex;gap:12px;font-size:12px;color:var(--muted)">'
+    +'<span>步数 '+todaySteps+'</span><span>喝水 '+waterCupsDone(today)+'/8</span>'
+    +'</div>'
+    +'<div style="margin-top:6px;font-size:12px;color:var(--muted)">累计获得 <b style="color:var(--text)">'+earn+'G</b></div>'
+    +'<button onclick="switchPage(\'grow\')" style="margin-top:12px;width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--secondary);color:var(--secondary-foreground);font-size:13px;cursor:pointer">查看完整养成 ↗</button>';
+}
+function toggleGrowFloat(){
+  const card=document.getElementById('growFloatCard');
+  if(!card)return;
+  const open=card.style.display==='block';
+  if(open){card.style.display='none';return;}
+  _renderGrowFloatCard(card);
+  card.style.display='block';
+}
+
+// 悬浮球拖拽：可拖动位置，点击（未移动）才弹出卡片
+(function(){
+  var gf=null, dragState=null;
+  function ensureGf(){ if(!gf) gf=document.getElementById('growFloat'); return gf; }
+  function applyPos(el){
+    if(!el)return;
+    var raw=null; try{ raw=localStorage.getItem('lpGrowFloatPos'); }catch(e){}
+    if(raw){ try{ var p=JSON.parse(raw); if(p&&typeof p.x==='number'&&typeof p.y==='number'){ el.style.right='auto'; el.style.bottom='auto'; el.style.left=p.x+'px'; el.style.top=p.y+'px'; return; } }catch(e){} }
+    el.style.left='auto'; el.style.top='auto'; el.style.right='12px'; el.style.bottom='calc(16px + var(--sab) + var(--tabbar-h))';
+  }
+  function initDrag(){
+    var el=ensureGf(); if(!el)return;
+    applyPos(el);
+    el.addEventListener('pointerdown',function(ev){
+      if(ev.pointerType==='mouse'&&ev.button!==0)return;
+      var rect=el.getBoundingClientRect();
+      dragState={ startX:ev.clientX, startY:ev.clientY, ox:ev.clientX-rect.left, oy:ev.clientY-rect.top, moved:false, baseLeft:rect.left, baseTop:rect.top };
+      el.classList.add('gf-drag');
+      el.setPointerCapture&&el.setPointerCapture(ev.pointerId);
+    });
+    el.addEventListener('pointermove',function(ev){
+      if(!dragState)return;
+      var dx=ev.clientX-dragState.startX, dy=ev.clientY-dragState.startY;
+      if(!dragState.moved && Math.abs(dx)+Math.abs(dy)<6)return;
+      dragState.moved=true;
+      var vw=window.innerWidth||document.documentElement.clientWidth||375;
+      var vh=window.innerHeight||document.documentElement.clientHeight||667;
+      var x=dragState.baseLeft+dx, y=dragState.baseTop+dy;
+      var w=el.offsetWidth||62, h=el.offsetHeight||62;
+      x=Math.max(4, Math.min(x, vw-w-4));
+      y=Math.max(4, Math.min(y, vh-h-4));
+      el.style.right='auto'; el.style.bottom='auto'; el.style.left=x+'px'; el.style.top=y+'px';
+    });
+    el.addEventListener('pointerup',function(ev){
+      if(!dragState)return;
+      var wasMoved=dragState.moved;
+      if(wasMoved){
+        var x=parseFloat(el.style.left)||0, y=parseFloat(el.style.top)||0;
+        try{ localStorage.setItem('lpGrowFloatPos', JSON.stringify({x:x,y:y})); }catch(e){}
+      }
+      el.classList.remove('gf-drag');
+      dragState=null;
+      if(wasMoved){ ev.stopPropagation(); ev.preventDefault(); }
+    });
+    el.addEventListener('pointercancel',function(){
+      el.classList.remove('gf-drag'); dragState=null;
+    });
+    // 点击 vs 拖动：拖动后不触发 toggle
+    el.addEventListener('click',function(ev){
+      if(dragState && dragState.moved){ ev.stopPropagation(); ev.preventDefault(); return; }
+    }, true);
+  }
+  if(document.readyState==='loading'){ document.addEventListener('DOMContentLoaded', initDrag); }
+  else { initDrag(); }
+})();
 
 /* ============ 主题切换 ============ */
 /* 两档循环：浅色 ↔ 深色（暖墨黑已移除，暗色只有一套）。 */
@@ -6611,6 +6973,8 @@ if(isAuthed()){
 }
 </script>
 <div id="focusPill" class="hidden" onclick="toggleFocusPill()"></div>
+<div id="growFloat" class="grow-float" onclick="toggleGrowFloat()" style="display:none"></div>
+<div id="growFloatCard" class="grow-float-card" style="display:none"></div>
 
 <!-- 移动端底部导航栏：手机上常驻，单手即可切换三个页面 -->
 <nav class="tabbar" id="tabbar" aria-label="页面导航">
