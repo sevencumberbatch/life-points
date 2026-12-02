@@ -6487,29 +6487,92 @@ function switchPage(p){
 
 /* ============ 养成自己（红蓝双条版） ============ */
 // 红条 = 动/锻炼（消耗），蓝条 = 养/恢复（保养）。两条都满才是健康的一天。
+// 红条/蓝条当天到账积分（不含软上限折减与翻倍，只取任务基础分，口径简单可跨设备复现）
+// 红条 = 纯锻炼：步数/工间操/运动基础/运动进阶；蓝条 = 恢复保养：喝水/冥想/照灯/洗漱/补剂/不吃外卖/擦药膏/颈椎腰椎尺神经操
+// 运动时长（分钟）：exercise30=30分（自动带基础档），只勾 exercise15=15分，都不勾=0
+function growExerciseMin(d){
+  if(!d||!d.t)return 0;
+  if(d.t.exercise30)return 30;
+  if(d.t.exercise15)return 15;
+  return 0;
+}
+function growRedEarnDay(d){
+  let p=0;
+  p+=stepPts(d);                       // 步数：最多 12（万步含奖励）
+  p+=gjcTotalPts(d);                   // 工间操：每次2×4 + 全勤5 = 最多 13
+  if(d.t&&d.t.exercise15)p+=8;         // 运动·基础档
+  if(d.t&&d.t.exercise30)p+=12;        // 运动·进阶档
+  return p;
+}
+function growBlueEarnDay(d){
+  let p=0;
+  p+=waterCupsPts(d);                  // 喝水：8杯×1 = 8
+  if(d.t&&d.t.meditate)p+=5;           // 冥想
+  p+=lampPts(d);                       // 照灯：3格×5 = 15
+  if(d.t&&d.t.faceWash)p+=3;           // 洗脸
+  if(d.t&&d.t.brushTeeth)p+=3;         // 刷牙
+  if(d.t&&d.t.shower)p+=3;             // 洗澡
+  p+=suppDonePts(d);                   // 补剂：5顿×1 + 全吃2 = 7
+  if(d.t&&d.t.noTakeout)p+=5;          // 不吃外卖
+  if(d.t&&d.t.ointment)p+=10;          // 擦药膏
+  if(d.t&&d.t.neckExercise)p+=6;       // 颈椎操（理疗，归蓝条）
+  if(d.t&&d.t.lumbar)p+=6;             // 腰椎操（理疗，归蓝条）
+  if(d.t&&d.t.ulnarNerve)p+=5;         // 尺神经操（理疗，归蓝条）
+  return p;
+}
+function suppDonePts(d){
+  if(!d.t)return 0;
+  const all=d.t.suppMorn&&d.t.suppNoon&&d.t.suppAfternoon&&d.t.suppEve&&d.t.suppBed;
+  let n=0;
+  if(d.t.suppMorn)n++; if(d.t.suppNoon)n++; if(d.t.suppAfternoon)n++; if(d.t.suppEve)n++; if(d.t.suppBed)n++;
+  return n*1 + (all?2:0);
+}
+// 历史累计积分：遍历所有非空白日，红蓝各自求和（与 growEarnTotal 同源思路）
+function growRedEarnTotal(){
+  try{
+    let sum=0;
+    Object.keys(DB.days).forEach(function(k){
+      if(isBlankDay(k))return;
+      sum+=growRedEarnDay(getDay(k));
+    });
+    return Math.round(sum*10)/10;
+  }catch(e){ return 0; }
+}
+function growBlueEarnTotal(){
+  try{
+    let sum=0;
+    Object.keys(DB.days).forEach(function(k){
+      if(isBlankDay(k))return;
+      sum+=growBlueEarnDay(getDay(k));
+    });
+    return Math.round(sum*10)/10;
+  }catch(e){ return 0; }
+}
+// 给定累计积分，返回 {lv:当前级, base:本级起点, target:本级目标(升到下一级所需)}
+// 到顶（≥2000）时 target=base=2000
+function growBarLvInfo(earn){
+  let lv=0;
+  for(let i=0;i<GROW_LV_THRESHOLDS.length;i++){
+    if(earn>=GROW_LV_THRESHOLDS[i])lv=i;
+  }
+  const base=GROW_LV_THRESHOLDS[lv];
+  const target=(lv+1<GROW_LV_THRESHOLDS.length)?GROW_LV_THRESHOLDS[lv+1]:base;
+  return {lv,base,target};
+}
 function growBars(today){
   const d=today||getDay(curDate);
-  // 红条：步数达标 / 工间操全勤 / 运动15 / 运动30
-  let red=0,redTotal=4;
-  if((d.c&&d.c.steps||0)>=6000)red++;
-  if(gjcDone(d)>=GJC_CUPS)red++;
-  if(d.t&&d.t.exercise15)red++;
-  if(d.t&&d.t.exercise30)red++;
-  // 蓝条：颈椎/腰椎/尺神经/喝水8杯/冥想/照灯3格/洗脸/刷牙/洗澡/补剂全吃/不吃外卖/擦药膏
-  let blue=0,blueTotal=12;
-  if(d.t&&d.t.neckExercise)blue++;
-  if(d.t&&d.t.lumbar)blue++;
-  if(d.t&&d.t.ulnarNerve)blue++;
-  if(waterCupsDone(d)>=8)blue++;
-  if(d.t&&d.t.meditate)blue++;
-  if(lampDone(d)>=3)blue++;
-  if(d.t&&d.t.faceWash)blue++;
-  if(d.t&&d.t.brushTeeth)blue++;
-  if(d.t&&d.t.shower)blue++;
-  if(d.t&&d.t.suppMorn&&d.t.suppNoon&&d.t.suppAfternoon&&d.t.suppEve&&d.t.suppBed)blue++;
-  if(d.t&&d.t.noTakeout)blue++;
-  if(d.t&&d.t.ointment)blue++;
-  return {red,redTotal,blue,blueTotal};
+  const redTotal=growRedEarnTotal();
+  const blueTotal=growBlueEarnTotal();
+  const ri=growBarLvInfo(redTotal);
+  const bi=growBarLvInfo(blueTotal);
+  return {
+    redEarn:growRedEarnDay(d),
+    blueEarn:growBlueEarnDay(d),
+    redTotal:redTotal,
+    blueTotal:blueTotal,
+    redLv:ri.lv, redBase:ri.base, redTarget:ri.target,
+    blueLv:bi.lv, blueBase:bi.base, blueTarget:bi.target
+  };
 }
 // 等级：按「累计获得积分」增长（取实际赚到的积分，不含兑换消耗）
 const GROW_LV_THRESHOLDS=[0,50,150,350,700,1200,2000];
@@ -6548,7 +6611,7 @@ function growLevelName(lv){return GROW_LV_NAMES[Math.min(lv,GROW_LV_NAMES.length
 const GROW_FACES=['😴','🙂','😊','😃','😄','😁','🤩'];
 function growFace(lv){return GROW_FACES[Math.min(lv,GROW_FACES.length-1)]}
 // 小人：像素身体 + 真实比例成长（等级越高越挺拔、肩越宽、颜色越暖）+ 表情 + 红蓝双条
-function growFigureSvg(lv,red,blue,redTotal,blueTotal){
+function growFigureSvg(lv,red,blue,redTotal,blueTotal,redBase,redTarget,blueBase,blueTarget){
   const palettes=['#9aa4b2','#8b96a8','#6f8f9f','#4fa3a8','#3fb98a','#2fbf7a','#ffb84d'];
   const c=palettes[Math.min(lv,palettes.length-1)];
   const glow=lv>=5?'<circle cx="60" cy="44" r="30" fill="'+c+'" opacity="0.15"/>':'';
@@ -6560,8 +6623,9 @@ function growFigureSvg(lv,red,blue,redTotal,blueTotal){
   const bodyTop=34+slouch;
   const face=growFace(lv);
   // 红蓝双条：画在小人脚下
-  const redPct=redTotal?Math.round(red/redTotal*100):0;
-  const bluePct=blueTotal?Math.round(blue/blueTotal*100):0;
+  // 红蓝条填充：本级段内进度（累计-起点)/(目标-起点)，到顶=100%
+  const redPct=Math.round((redTotal-redBase)/(redTarget-redBase||1)*100);
+  const bluePct=Math.round((blueTotal-blueBase)/(blueTarget-blueBase||1)*100);
   const bars='<rect x="30" y="112" width="60" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
     +'<rect x="30" y="112" width="'+(60*redPct/100)+'" height="5" rx="2.5" fill="#ef5350"/>'
     +'<rect x="30" y="120" width="60" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
@@ -6595,38 +6659,293 @@ function growTrendHtml(){
       +'<div style="font-size:11px;color:var(--muted)">'+k.slice(5)+'</div></div>';
   }).join('')+'</div>';
 }
-function growReportHtml(){
+
+// 年度热力图：今年 1/1 至今，GitHub 风格（列=周，行=周一~周日），标签切换 步数/喝水/睡眠/锻炼
+// 喝水按毫升（1杯=250ml）；睡眠=早睡早起三态（都完成白/一个灰/都没黑）
+let growHeatTab="steps";
+function growHeatSwitch(k){growHeatTab=k;renderGrow();}
+// 各维度固定分档阈值（用于颜色深浅 + 图例数字）
+const GROW_HEAT_TIERS={
+  steps:[0,2000,4000,6000,8000],
+  water:[0,500,1000,1500,2000],
+  exercise:[0,15,30],
+};
+// 睡眠三态颜色：都完成=白 / 完成一个=灰 / 都没=黑
+const GROW_SLEEP_COLORS=["#000000","#888888","#ffffff"];
+function growHeatValue(k, tab){
+  const d=DB.days[k];
+  if(!d)return 0;
+  if(tab==="steps")return d.c&&d.c.steps||0;
+  if(tab==="water")return waterCupsDone(d)*250;
+  if(tab==="exercise")return growExerciseMin(d);
+  if(tab==="sleep"){
+    // 返回 0/1/2：0=都没完成，1=完成一个，2=都完成
+    if(!d.t)return 0;
+    const a=!!d.t.earlySleep, b=!!d.t.earlyRise;
+    if(a&&b)return 2;
+    if(a||b)return 1;
+    return 0;
+  }
+  return 0;
+}
+// 判断某天是否「有记录」（用于睡眠黑/白/灰之外的无记录态）
+function growHeatHasRecord(k, tab){
+  const d=DB.days[k];
+  if(!d)return false;
+  if(tab==="sleep"){
+    return !!(d.t&&(d.t.earlySleep||d.t.earlyRise));
+  }
+  return true;
+}
+function growHeatColor(v, tab, max){
+  if(tab==="sleep"){
+    // 睡眠离散三态，无记录则透明
+    return GROW_SLEEP_COLORS[v]||"#000000";
+  }
+  if(v<=0)return "var(--panel)";
+  const tiers=GROW_HEAT_TIERS[tab]||GROW_HEAT_TIERS.steps;
+  // 找 v 落在哪个档位
+  let level=0;
+  for(let i=1;i<tiers.length;i++){if(v>=tiers[i])level=i;}
+  let base;
+  if(tab==="steps")base=[154,205,80];
+  else if(tab==="water")base=[66,165,245];
+  else base=[239,83,80];
+  const alpha=(0.25+level*0.18).toFixed(2);
+  return "rgba("+base[0]+","+base[1]+","+base[2]+","+alpha+")";
+}
+// 图例：每个颜色下面配具体数字（睡眠则配 白/灰/黑 说明）
+function growHeatLegend(cur){
+  if(cur.k==="sleep"){
+    const items=[
+      {c:GROW_SLEEP_COLORS[2],t:"都完成"},{c:GROW_SLEEP_COLORS[1],t:"完成一个"},{c:GROW_SLEEP_COLORS[0],t:"都没完成"}
+    ];
+    return "<div style=\"display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:10px;flex-wrap:wrap\">"
+      +items.map(function(it){return "<span style=\"display:inline-flex;align-items:center;gap:3px\"><span style=\"width:11px;height:11px;border-radius:2px;background:"+it.c+";border:1px solid var(--border)\"></span>"+it.t+"</span>";}).join("")
+      +"</div>";
+  }
+  const tiers=GROW_HEAT_TIERS[cur.k]||GROW_HEAT_TIERS.steps;
+  let base;
+  if(cur.k==="steps")base=[154,205,80];
+  else if(cur.k==="water")base=[66,165,245];
+  else base=[239,83,80];
+  const unit=cur.k==="water"?"ml":(cur.k==="exercise"?"分":"步");
+  // 生成每档：色块 + 数字（tiers[i] 是该档起点，即「达到这个数开始用这个颜色」）
+  let items="";
+  const labels=tiers.map(function(t){return t+unit;});
+  for(let i=1;i<tiers.length;i++){
+    const alpha=(0.25+i*0.18).toFixed(2);
+    const c="rgba("+base[0]+","+base[1]+","+base[2]+","+alpha+")";
+    items+="<span style=\"display:inline-flex;align-items:center;gap:3px\"><span style=\"width:11px;height:11px;border-radius:2px;background:"+c+"\"></span>"+tiers[i]+unit+"</span>";
+  }
+  return "<div style=\"display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:10px;flex-wrap:wrap\">"+items+"</div>";
+}
+function growHeatHtml(){
+  const now=new Date();
+  const year=now.getFullYear();
+  const start=new Date(year,0,1);
+  const startDow=(start.getDay()+6)%7;
+  const startKey=fmt(start);
+  const today=todayKey();
+  const tabs=[{k:"steps",n:"步数"},{k:"water",n:"喝水"},{k:"sleep",n:"睡眠"},{k:"exercise",n:"锻炼"}];
+  const cur=tabs.filter(function(t){return t.k===growHeatTab})[0]||tabs[0];
+  // 生成从今年1/1到今天的每一天
+  const days=[];
+  let d=parseKey(startKey);
+  const endD=parseKey(today);
+  const endDow=(endD.getDay()+6)%7;
+  const lastD=new Date(endD);
+  lastD.setDate(lastD.getDate()+6-endDow);
+  while(d<=lastD){
+    days.push(fmt(d));
+    d.setDate(d.getDate()+1);
+  }
+  const pre=[];
+  for(let i=0;i<startDow;i++)pre.push(null);
+  const cells=pre.concat(days);
+  const weeks=[];
+  for(let i=0;i<cells.length;i+=7){weeks.push(cells.slice(i,i+7));}
+  const legend=growHeatLegend(cur);
+  const rowLabels=["一","二","三","四","五","六","日"];
+  const rowHead="<div style=\"display:flex;gap:3px;margin-bottom:3px\">"+rowLabels.map(function(r){return "<span style=\"width:11px;height:11px;font-size:10px;color:var(--muted);line-height:11px;text-align:center\">"+r+"</span>";}).join("")+"</div>";
+  const monthMarkers=[];
+  weeks.forEach(function(w,wi){
+    let first=null;
+    for(let x=0;x<w.length;x++){if(w[x]!==null){first=w[x];break;}}
+    if(first===null)return;
+    const mm=parseKey(first).getMonth();
+    let prevM=-1;
+    if(wi>0){
+      const pw=weeks[wi-1];
+      for(let x=0;x<pw.length;x++){if(pw[x]!==null){prevM=parseKey(pw[x]).getMonth();break;}}
+    }
+    if(wi===0||prevM!==mm){
+      monthMarkers.push("<span style=\"position:absolute;left:"+(wi*13)+"px;top:-16px;font-size:10px;color:var(--muted)\">"+(mm+1)+"月</span>");
+    }
+  });
+  const grid=weeks.map(function(w){
+    const col=w.map(function(kk){
+      if(kk===null)return "<span style=\"width:11px;height:11px;border-radius:2px;background:transparent\"></span>";
+      if(kk>today)return "<span style=\"width:11px;height:11px;border-radius:2px;background:transparent\"></span>";
+      if(cur.k==="sleep"&&!growHeatHasRecord(kk,cur.k))return "<span style=\"width:11px;height:11px;border-radius:2px;background:var(--panel)\"></span>";
+      const v=growHeatValue(kk,cur.k);
+      const colc=growHeatColor(v,cur.k,0);
+      let tip;
+      if(cur.k==="sleep"){tip=kk+" · "+(v===2?"早睡早起都完成":v===1?"完成一项":"都没完成");}
+      else{const unit=cur.k==="water"?"ml":(cur.k==="exercise"?"分":"步");tip=kk+" · "+(v>0?cur.n+" "+v+unit:"无记录");}
+      return "<span title=\""+tip+"\" style=\"width:11px;height:11px;border-radius:2px;background:"+colc+";display:inline-block\"></span>";
+    }).join("");
+    return "<div style=\"display:flex;flex-direction:column;gap:3px\">"+col+"</div>";
+  }).join("");
+  const tabBtns=tabs.map(function(t){
+    const on=t.k===growHeatTab;
+    const st="padding:3px 10px;border-radius:12px;border:1px solid "+(on?"var(--full)":"var(--border)")+";background:"+(on?"var(--full)":"var(--card)")+";color:"+(on?"#fff":"var(--text)")+";font-size:12px;cursor:pointer";
+    return "<button onclick=\"growHeatSwitch('"+t.k+"')\" style=\""+st+"\">"+t.n+"</button>";
+  }).join("");
+  const out="<div>"
+    +"<div style=\"display:flex;gap:6px;margin-bottom:8px\">"+tabBtns+"</div>"
+    +"<div style=\"position:relative;padding-top:18px;overflow-x:auto\">"
+    +"<div style=\"display:flex;flex-direction:column;gap:3px\">"
+    +rowHead
+    +"<div style=\"display:flex;gap:3px\">"+grid+"</div>"
+    +"</div>"
+    +"<div style=\"position:absolute;top:0;left:0;right:0;height:16px;pointer-events:none\">"+monthMarkers.join("")+"</div>"
+    +"</div>"
+    +legend
+    +"</div>";
+  return out;
+}
+
+// ============ 分档天数统计（限定时间段）============
+let growStatRange="30d"; // 统计时间段：7d/30d/90d/year/custom
+let growStatFrom="", growStatTo="";
+function growStatSetRange(r){growStatRange=r;renderGrow();}
+function growStatApplyCustom(){
+  const fi=document.getElementById("growStatFromInput");
+  const ti=document.getElementById("growStatToInput");
+  const from=fi?fi.value:"";
+  const to=ti?ti.value:"";
+  if(!from||!to){alert("请先选择起止日期");return;}
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)){alert("日期格式不对，应为 YYYY-MM-DD");return;}
+  if(from>to){alert("开始日期不能晚于结束日期");return;}
+  growStatFrom=from;growStatTo=to;growStatRange="custom";
+  renderGrow();
+}
+function growStatRangeKeys(){
+  const today=todayKey();
+  let from, to;
+  if(growStatRange==="7d"){from=shiftKey(today,-6);to=today;}
+  else if(growStatRange==="30d"){from=shiftKey(today,-29);to=today;}
+  else if(growStatRange==="90d"){from=shiftKey(today,-89);to=today;}
+  else if(growStatRange==="year"){from=String(today.slice(0,4))+"-01-01";to=today;}
+  else if(growStatRange==="custom"){from=growStatFrom||shiftKey(today,-29);to=growStatTo||today;}
+  else{from=shiftKey(today,-29);to=today;}
+  const keys=[];
+  let d=parseKey(from);
+  const endD=parseKey(to);
+  while(d<=endD){keys.push(fmt(d));d.setDate(d.getDate()+1);}
+  return keys;
+}
+function growStatHtml(){
+  const keys=growStatRangeKeys();
+  const total=keys.length;
+  const tabs=[
+    {k:"steps",n:"步数",tiers:[0,2000,4000,6000,8000],unit:"步",val:function(k){const d=DB.days[k];return d&&d.c&&d.c.steps||0;}},
+    {k:"water",n:"喝水",tiers:[0,500,1000,1500,2000],unit:"ml",val:function(k){const d=DB.days[k];return d?waterCupsDone(d)*250:0;}},
+    {k:"sleep",n:"睡眠",tiers:[0,1,2],unit:"",val:function(k){const d=DB.days[k];if(!d||!d.t)return 0;const a=!!d.t.earlySleep,b=!!d.t.earlyRise;return (a&&b)?2:((a||b)?1:0);}},
+    {k:"exercise",n:"锻炼",tiers:[0,15,30],unit:"分",val:function(k){const d=DB.days[k];return d?growExerciseMin(d):0;}}
+  ];
+  const cards=tabs.map(function(t){
+    // 统计各档位天数
+    const buckets=[];
+    if(t.k==="sleep"){
+      // 睡眠特殊：0/1/2 三态
+      const cnt=[0,0,0];
+      keys.forEach(function(k){cnt[t.val(k)]++;});
+      const labels=["都没完成","完成一项","都完成"];
+      const colors=["#000000","#888888","#ffffff"];
+      let rows="";
+      for(let i=0;i<3;i++){
+        rows+="<div style=\"display:flex;justify-content:space-between;font-size:12px;color:var(--muted);padding:2px 0\"><span><span style=\"display:inline-block;width:10px;height:10px;border-radius:2px;background:"+colors[i]+";border:1px solid var(--border);margin-right:6px;vertical-align:middle\"></span>"+labels[i]+"</span><span style=\"color:var(--text);font-weight:600\">"+cnt[i]+"天</span></div>";
+      }
+      return "<div style=\"flex:1;min-width:150px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px\"><div style=\"font-size:13px;font-weight:600;margin-bottom:8px\">"+t.n+"</div>"+rows+"</div>";
+    }
+    // 数值维度：按档位分桶
+    const bucketCnt=[];
+    for(let i=0;i<t.tiers.length;i++)bucketCnt.push(0);
+    keys.forEach(function(k){
+      const v=t.val(k);
+      let lv=0;
+      for(let i=1;i<t.tiers.length;i++){if(v>=t.tiers[i])lv=i;}
+      bucketCnt[lv]++;
+    });
+    let rows="";
+    for(let i=t.tiers.length-1;i>=0;i--){
+      const fromV=t.tiers[i];
+      const label=(i===0)?("<"+t.tiers[1]+t.unit):(fromV+t.unit+"+"+(i===t.tiers.length-1?"":""));
+      const labelFull=(i===0)?("< "+t.tiers[1]+" "+t.unit):("≥ "+fromV+" "+t.unit);
+      rows+="<div style=\"display:flex;justify-content:space-between;font-size:12px;color:var(--muted);padding:2px 0\"><span>"+labelFull+"</span><span style=\"color:var(--text);font-weight:600\">"+bucketCnt[i]+"天</span></div>";
+    }
+    return "<div style=\"flex:1;min-width:150px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px\"><div style=\"font-size:13px;font-weight:600;margin-bottom:8px\">"+t.n+"</div>"+rows+"</div>";
+  }).join("");
+  // 时间段快捷按钮
+  const ranges=[{k:"7d",n:"近7天"},{k:"30d",n:"近30天"},{k:"90d",n:"近90天"},{k:"year",n:"今年至今"}];
+  const rangeBtns=ranges.map(function(r){
+    const on=growStatRange===r.k;
+    const st="padding:3px 10px;border-radius:12px;border:1px solid "+(on?"var(--full)":"var(--border)")+";background:"+(on?"var(--full)":"var(--card)")+";color:"+(on?"#fff":"var(--text)")+";font-size:12px;cursor:pointer";
+    return "<button onclick=\"growStatSetRange('"+r.k+"')\" style=\""+st+"\">"+r.n+"</button>";
+  }).join("");
+  const customFromVal=growStatRange==="custom"?(growStatFrom||shiftKey(todayKey(),-29)):"";
+  const customToVal=growStatRange==="custom"?(growStatTo||todayKey()):"";
+  const dateInpSt="padding:3px 8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:12px";
+  const customBtn="<input id=\"growStatFromInput\" type=\"date\" value=\""+customFromVal+"\" style=\""+dateInpSt+"\">"
+    +"<span style=\"font-size:12px;color:var(--muted)\">至</span>"
+    +"<input id=\"growStatToInput\" type=\"date\" value=\""+customToVal+"\" style=\""+dateInpSt+"\">"
+    +"<button onclick=\"growStatApplyCustom()\" style=\"padding:3px 10px;border-radius:12px;border:1px solid var(--full);background:var(--full);color:#fff;font-size:12px;cursor:pointer\">查询</button>";
+  const rangeLabel=(function(){
+    const keys2=growStatRangeKeys();
+    return keys2[0]+" ~ "+keys2[keys2.length-1]+"（"+keys2.length+" 天）";
+  })();
+  return "<div>"
+    +"<div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px\">"
+    +"<div style=\"display:flex;gap:6px\">"+rangeBtns+customBtn+"</div>"
+    +"<span style=\"font-size:12px;color:var(--muted)\">"+rangeLabel+"</span>"
+    +"</div>"
+    +"<div style=\"display:flex;gap:12px;flex-wrap:wrap\">"+cards+"</div>"
+    +"</div>";
+}function growReportHtml(){
   const today=getDay(curDate);
   const bars=growBars(today);
   const steps=(today.c&&today.c.steps||0);
   const lines=[];
-  if(bars.red>=bars.redTotal)lines.push('今天的锻炼拉满了 💪');
-  else if(bars.red>0)lines.push('锻炼进行中，还差 '+(bars.redTotal-bars.red)+' 项达标');
+  if(bars.redEarn>=45)lines.push('今天的锻炼拉满了 💪');
+  else if(bars.redEarn>0)lines.push('今天锻炼赚了 '+bars.redEarn+'G，还差 '+(45-bars.redEarn)+'G 拉满');
   else lines.push('今天还没动，起来活动一下吧');
-  if(bars.blue>=bars.blueTotal)lines.push('恢复保养也做到位了，状态很好 ✨');
-  else if(bars.blue>0)lines.push('恢复做了 '+(bars.blue)+' 项，再补 '+(bars.blueTotal-bars.blue)+' 项更精神');
+  if(bars.blueEarn>=76)lines.push('恢复保养也做到位了，状态很好 ✨');
+  else if(bars.blueEarn>0)lines.push('今天恢复赚了 '+bars.blueEarn+'G，再补 '+(76-bars.blueEarn)+'G 更精神');
   else lines.push('记得补水、拉伸、冥想，养好身体');
   if(steps>=10000)lines.push('今天走了 '+steps+' 步，突破万步 🔥');
   return lines.map(function(l){return '<div style="font-size:13px;color:var(--text);line-height:1.7">· '+l+'</div>'}).join('');
 }
 // 双条 HTML（看板 + 悬浮卡片共用）
 function growBarsHtml(){
-  const today=getDay(curDate);
-  const b=growBars(today);
-  const rp=b.redTotal?Math.round(b.red/b.redTotal*100):0;
-  const bp=b.blueTotal?Math.round(b.blue/b.blueTotal*100):0;
+  const b=growBars(getDay(curDate));
+  const rp=Math.round((b.redTotal-b.redBase)/(b.redTarget-b.redBase||1)*100);
+  const bp=Math.round((b.blueTotal-b.blueBase)/(b.blueTarget-b.blueBase||1)*100);
+  const redMaxed=b.redLv>=GROW_LV_THRESHOLDS.length-1;
+  const blueMaxed=b.blueLv>=GROW_LV_THRESHOLDS.length-1;
   return '<div style="margin-top:14px">'
     +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">'
     +'<span style="font-size:12px;color:#ef5350;font-weight:600;min-width:32px">红条</span>'
     +'<span style="font-size:12px;color:var(--muted)">动/锻炼</span>'
     +'<div style="flex:1;height:8px;background:var(--panel);border-radius:4px;overflow:hidden"><div style="height:100%;background:#ef5350;width:'+rp+'%;border-radius:4px"></div></div>'
-    +'<span style="font-size:12px;color:var(--muted)">'+b.red+'/'+b.redTotal+'</span>'
+    +'<span style="font-size:12px;color:var(--muted)">'+(redMaxed?('累计 '+b.redTotal+'G 🏆'):(b.redTotal+'/'+b.redTarget))+'</span>'
     +'</div>'
     +'<div style="display:flex;align-items:center;gap:8px">'
     +'<span style="font-size:12px;color:#42a5f5;font-weight:600;min-width:32px">蓝条</span>'
     +'<span style="font-size:12px;color:var(--muted)">养/恢复</span>'
     +'<div style="flex:1;height:8px;background:var(--panel);border-radius:4px;overflow:hidden"><div style="height:100%;background:#42a5f5;width:'+bp+'%;border-radius:4px"></div></div>'
-    +'<span style="font-size:12px;color:var(--muted)">'+b.blue+'/'+b.blueTotal+'</span>'
+    +'<span style="font-size:12px;color:var(--muted)">'+(blueMaxed?('累计 '+b.blueTotal+'G 🏆'):(b.blueTotal+'/'+b.blueTarget))+'</span>'
     +'</div>'
     +'</div>';
 }
@@ -6644,7 +6963,7 @@ function renderGrow(){
     +'<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">'
     +'<div style="flex:1;min-width:220px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;text-align:center">'
     +'<div style="font-size:13px;color:var(--muted);margin-bottom:8px">等级 '+lv+' · '+lvName+'</div>'
-    +growFigureSvg(lv,b.red,b.blue,b.redTotal,b.blueTotal)
+    +growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget)
     +'<div style="font-size:15px;font-weight:600;margin-top:8px">'+growFace(lv)+' '+lvName+'</div>'
     +'<div style="font-size:12px;color:var(--muted);margin-top:4px">'+nextName+'</div>'
     +earnHtml
@@ -6662,6 +6981,14 @@ function renderGrow(){
     +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
     +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">近 7 天步数</div>'
     +growTrendHtml()
+    +'</div>'
+    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
+    +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">年度热力图</div>'
+    +growHeatHtml()
+    +'</div>'
+    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
+    +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">完成状态统计</div>'
+    +growStatHtml()
     +'</div>'
     +'</div>'
     +'</div>'
@@ -6687,15 +7014,9 @@ function _renderGrowFloatCard(card){
   const lvName=growLevelName(lv);
   const today=getDay(curDate);
   const b=growBars(today);
-  const todaySteps=(today.c&&today.c.steps||0);
-  const earn=growEarnTotal();
   card.innerHTML='<div style="font-size:14px;font-weight:600;margin-bottom:10px">'+growFace(lv)+' '+lvName+' · Lv.'+lv+'</div>'
-    +'<div style="text-align:center;margin-bottom:10px">'+growFigureSvg(lv,b.red,b.blue,b.redTotal,b.blueTotal)+'</div>'
+    +'<div style="text-align:center;margin-bottom:10px">'+growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget)+'</div>'
     +growBarsHtml()
-    +'<div style="margin-top:10px;display:flex;gap:12px;font-size:12px;color:var(--muted)">'
-    +'<span>步数 '+todaySteps+'</span><span>喝水 '+waterCupsDone(today)+'/8</span>'
-    +'</div>'
-    +'<div style="margin-top:6px;font-size:12px;color:var(--muted)">累计获得 <b style="color:var(--text)">'+earn+'G</b></div>'
     +'<button onclick="switchPage(\'grow\')" style="margin-top:12px;width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--secondary);color:var(--secondary-foreground);font-size:13px;cursor:pointer">查看完整养成 ↗</button>';
 }
 function toggleGrowFloat(){
