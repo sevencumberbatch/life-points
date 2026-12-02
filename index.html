@@ -6575,7 +6575,7 @@ function growBars(today){
   };
 }
 // 等级：按「累计获得积分」增长（取实际赚到的积分，不含兑换消耗）
-const GROW_LV_THRESHOLDS=[0,50,150,350,700,1200,2000];
+const GROW_LV_THRESHOLDS=[0,50,124,221,342,487,656,848,1064,1304,1568,1855,2166,2501,2859,3241,3647,4077,4530,5007,5508,6033,6581,7153,7749,8368,9011,9678,10369,11083,11821,12583,13369,14178,15011,15868,16749,17653,18581,19533,20508,21507,22530,23577,24647,25741,26859,28001,29166,30355,31568,32804,34064,35348,36656,37987,39342,40721,42124,43550,45000];
 function growEarnTotal(){
   try{
     let sum=0;
@@ -6605,20 +6605,27 @@ function growProgressHtml(earn,lv){
     +'<div style="height:6px;background:var(--panel);border-radius:3px;overflow:hidden"><div style="height:100%;background:#ffb84d;width:'+pct+'%;border-radius:3px"></div></div>'
     +'</div>';
 }
-const GROW_LV_NAMES=['久坐小透明','起步动起来','常动者','健步者','运动达人','自律高手','活力满格'];
-function growLevelName(lv){return GROW_LV_NAMES[Math.min(lv,GROW_LV_NAMES.length-1)]}
+// 60 级按 6 段给称号（每 10 级一段）
+const GROW_LV_TITLES=['新手起步','渐入佳境','稳步提升','自律达人','坚持不懈','满级大神'];
+function growLevelName(lv){const seg=Math.min(5,Math.floor(lv/10));return GROW_LV_TITLES[seg];}
 // 表情：随等级从😴到😄到😎（0级最蔫，6级最精神）
-const GROW_FACES=['😴','🙂','😊','😃','😄','😁','🤩'];
-function growFace(lv){return GROW_FACES[Math.min(lv,GROW_FACES.length-1)]}
+const GROW_FACES=['😴','😌','🙂','😊','😄','😁','🤩'];
+function growFace(lv){const seg=Math.min(6,Math.floor(lv/9));return GROW_FACES[seg];}
 // 小人：像素身体 + 真实比例成长（等级越高越挺拔、肩越宽、颜色越暖）+ 表情 + 红蓝双条
 function growFigureSvg(lv,red,blue,redTotal,blueTotal,redBase,redTarget,blueBase,blueTarget){
-  const palettes=['#9aa4b2','#8b96a8','#6f8f9f','#4fa3a8','#3fb98a','#2fbf7a','#ffb84d'];
-  const c=palettes[Math.min(lv,palettes.length-1)];
-  const glow=lv>=5?'<circle cx="60" cy="44" r="30" fill="'+c+'" opacity="0.15"/>':'';
-  const slouch=Math.max(0,6-lv)*2;
-  const shoulder=14+lv*2;
-  const armW=3+Math.floor(lv/2);
-  const legW=3+Math.floor(lv/2);
+  // 60 级连续渐变：t∈[0,1]，lv=0..60
+  const t=Math.max(0,Math.min(1,lv/60));
+  // 颜色连续插值：冷灰(156,164,178) → 暖金(255,184,77)，中途经过蓝绿
+  const c1=[156,164,178], c2=[79,163,168], c3=[255,184,77];
+  let c;
+  if(t<0.5){const k=t/0.5;c=[Math.round(c1[0]+(c2[0]-c1[0])*k),Math.round(c1[1]+(c2[1]-c1[1])*k),Math.round(c1[2]+(c2[2]-c1[2])*k)];}
+  else{const k=(t-0.5)/0.5;c=[Math.round(c2[0]+(c3[0]-c2[0])*k),Math.round(c2[1]+(c3[1]-c2[1])*k),Math.round(c2[2]+(c3[2]-c2[2])*k)];}
+  const color='rgb('+c[0]+','+c[1]+','+c[2]+')';
+  const glow=t>=0.9?'<circle cx="60" cy="44" r="30" fill="'+color+'" opacity="0.18"/>':(t>=0.5?'<circle cx="60" cy="44" r="26" fill="'+color+'" opacity="0.10"/>':'');
+  const slouch=Math.round((1-t)*12);
+  const shoulder=Math.round(14+t*22);
+  const armW=3+Math.round(t*4);
+  const legW=3+Math.round(t*4);
   const headY=22+slouch;
   const bodyTop=34+slouch;
   const face=growFace(lv);
@@ -6633,12 +6640,12 @@ function growFigureSvg(lv,red,blue,redTotal,blueTotal,redBase,redTarget,blueBase
   return '<svg viewBox="0 0 120 132" width="120" height="132" aria-hidden="true">'
     +glow
     +'<g>'
-    +'<circle cx="60" cy="'+headY+'" r="9" fill="'+c+'"/>'
-    +'<rect x="'+(60-shoulder/2)+'" y="'+bodyTop+'" width="'+shoulder+'" height="30" rx="4" fill="'+c+'"/>'
-    +'<rect x="'+(60-shoulder/2-armW)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+c+'"/>'
-    +'<rect x="'+(60+shoulder/2)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+c+'"/>'
-    +'<rect x="'+(60-legW-2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+c+'"/>'
-    +'<rect x="'+(60+2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+c+'"/>'
+    +'<circle cx="60" cy="'+headY+'" r="9" fill="'+color+'"/>'
+    +'<rect x="'+(60-shoulder/2)+'" y="'+bodyTop+'" width="'+shoulder+'" height="30" rx="4" fill="'+color+'"/>'
+    +'<rect x="'+(60-shoulder/2-armW)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+color+'"/>'
+    +'<rect x="'+(60+shoulder/2)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+color+'"/>'
+    +'<rect x="'+(60-legW-2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+color+'"/>'
+    +'<rect x="'+(60+2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+color+'"/>'
     +'</g>'
     +bars
     +'</svg>';
@@ -6957,7 +6964,7 @@ function renderGrow(){
   const b=growBars(today);
   const todaySteps=(today.c&&today.c.steps||0);
   const earn=growEarnTotal();
-  const nextName=(lv+1)<GROW_LV_NAMES.length?('下一级：'+GROW_LV_NAMES[lv+1]):'已达最高级';
+  const nextName=(lv<60)?('下一级：Lv.'+(lv+1)+' '+growLevelName(lv+1)):'已达最高级 Lv.60';
   const earnHtml=growProgressHtml(earn,lv);
   el.innerHTML='<div style="padding:16px 0">'
     +'<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">'
