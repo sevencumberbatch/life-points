@@ -1549,7 +1549,7 @@ function load(){try{const r=localStorage.getItem(KEY);if(r){DB=JSON.parse(r);
    背景：曾因手机 PWA/浏览器缓存了旧 index.html，导致统计区渲染异常（兑换记录"对不上"）。
    此后每次发布新版本递增 APP_VERSION；用户打开时若发现版本变化，提示完全关闭重开，
    确保跑的是最新代码，避免旧缓存残留造成同类显示问题。 */
-const APP_VERSION='2026-12-01-63';
+const APP_VERSION='2026-12-03-78';
 try{
   const lastVer=localStorage.getItem('lpVer');
   if(lastVer&&lastVer!==APP_VERSION){
@@ -6667,7 +6667,7 @@ function growTrendHtml(){
   }).join('')+'</div>';
 }
 
-// 年度热力图：今年 1/1 至今，GitHub 风格（列=周，行=周一~周日），标签切换 步数/喝水/睡眠/锻炼
+// 今年打卡热力图：今年 1/1 至今，GitHub 风格（列=周，行=周一~周日），标签切换 步数/喝水/睡眠/锻炼
 // 喝水按毫升（1杯=250ml）；睡眠=早睡早起三态（都完成白/一个灰/都没黑）
 let growHeatTab="steps";
 function growHeatSwitch(k){growHeatTab=k;renderGrow();}
@@ -6747,81 +6747,143 @@ function growHeatLegend(cur){
   }
   return "<div style=\"display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:10px;flex-wrap:wrap\">"+items+"</div>";
 }
-function growHeatHtml(){
+function growHeatRangeLabel(){
   const now=new Date();
   const year=now.getFullYear();
   const start=new Date(year,0,1);
-  const startDow=(start.getDay()+6)%7;
-  const startKey=fmt(start);
-  const today=todayKey();
-  const tabs=[{k:"steps",n:"步数"},{k:"water",n:"喝水"},{k:"sleep",n:"睡眠"},{k:"exercise",n:"锻炼"}];
-  const cur=tabs.filter(function(t){return t.k===growHeatTab})[0]||tabs[0];
-  // 生成从今年1/1到今天的每一天
-  const days=[];
-  let d=parseKey(startKey);
-  const endD=parseKey(today);
-  const endDow=(endD.getDay()+6)%7;
-  const lastD=new Date(endD);
-  lastD.setDate(lastD.getDate()+6-endDow);
-  while(d<=lastD){
-    days.push(fmt(d));
+  const last=new Date(year,11,31);
+  const days=Math.round((last-start)/86400000)+1;
+  return year+'年1月1日 ~ 12月31日 · 共 '+days+' 天';
+}
+// ============ 今年打卡热力图（GitHub 同款：全年按周一~周日连续排，月份标签浮在当月第一列上方）============
+// 格子边长 / 列间距：由 growHeatFit() 按容器实际宽度实时计算，未测量前先用默认值
+let growHeatCell=13, growHeatGap=3, growHeatFitRaf=0;
+
+// 全年周列数据：一列 = 一周，行 = 周一~周日，1/1~12/31 连续铺满（未来日期空格子）
+function growHeatWeeks(){
+  const now=new Date();
+  const year=now.getFullYear();
+  const startDow=(new Date(year,0,1).getDay()+6)%7; // 1/1 是周几（0=周一）
+  // 全年 365(366) 天，补上月初空位后按 7 个一行切列
+  const isLeap=(year%4===0&&year%100!==0)||(year%400===0);
+  const totalDays=isLeap?366:365;
+  const cells=[];
+  for(let i=0;i<startDow;i++)cells.push(null);
+  const d=new Date(year,0,1);
+  for(let i=0;i<totalDays;i++){
+    cells.push(fmt(d));
     d.setDate(d.getDate()+1);
   }
-  const pre=[];
-  for(let i=0;i<startDow;i++)pre.push(null);
-  const cells=pre.concat(days);
   const weeks=[];
-  for(let i=0;i<cells.length;i+=7){weeks.push(cells.slice(i,i+7));}
+  for(let i=0;i<cells.length;i+=7)weeks.push(cells.slice(i,i+7));
+  // 每个月的「起始列」= 该月 1 号落在哪一列（列下标从 0 起）
+  const monthStart=[];
+  for(let m=0;m<12;m++){
+    const first=fmt(new Date(year,m,1));
+    for(let w=0;w<weeks.length;w++){
+      if(weeks[w].indexOf(first)>=0){monthStart.push(w);break;}
+    }
+  }
+  return {weeks:weeks,monthStart:monthStart,year:year,today:todayKey()};
+}
+
+// 按容器宽度 W 精确算尺寸：整行铺满、右侧不留空、无滚动条
+// 总宽 = 星期标签列(1*cell + LAB) + totalCols*cell + (totalCols-1)*gap
+// cell 上限 20、下限 11；剩余空间全部摊进列间距 gap（精确到小数，保证整行铺满）
+function growHeatCalc(totalCols,W){
+  const LAB=4, MIN=11, MAX=20, GBASE=3, GMAX=10;
+  // 先按 gap=3 估 cell
+  let cell=Math.floor((W-LAB-GBASE*(totalCols-1))/(1+totalCols));
+  cell=Math.max(MIN,Math.min(MAX,cell));
+  // 剩余空间摊给 (totalCols-1) 个列间距
+  const used=(1+totalCols)*cell+LAB;
+  const extra=Math.max(0,W-used);
+  let gap=extra/(totalCols-1);
+  gap=Math.max(GBASE,Math.min(gap,GMAX));
+  // 若 gap 到上限仍超出，压缩 cell
+  let width=(1+totalCols)*cell+(totalCols-1)*gap+LAB;
+  if(width>W+0.5&&cell>MIN){
+    cell=Math.max(MIN,Math.floor((W-LAB-(totalCols-1)*gap)/(1+totalCols)));
+    width=(1+totalCols)*cell+(totalCols-1)*gap+LAB;
+  }
+  return {cell:cell,gap:Math.round(gap*100)/100,lab:LAB,width:width};
+}
+
+function growHeatHtml(){
+  const g=growHeatWeeks();
+  const tabs=[{k:"steps",n:"步数"},{k:"water",n:"喝水"},{k:"sleep",n:"睡眠"},{k:"exercise",n:"锻炼"}];
+  const cur=tabs.filter(function(t){return t.k===growHeatTab})[0]||tabs[0];
   const legend=growHeatLegend(cur);
   const rowLabels=["一","二","三","四","五","六","日"];
-  const rowHead="<div style=\"display:flex;gap:3px;margin-bottom:3px\">"+rowLabels.map(function(r){return "<span style=\"width:11px;height:11px;font-size:10px;color:var(--muted);line-height:11px;text-align:center\">"+r+"</span>";}).join("")+"</div>";
-  const monthMarkers=[];
-  weeks.forEach(function(w,wi){
-    let first=null;
-    for(let x=0;x<w.length;x++){if(w[x]!==null){first=w[x];break;}}
-    if(first===null)return;
-    const mm=parseKey(first).getMonth();
-    let prevM=-1;
-    if(wi>0){
-      const pw=weeks[wi-1];
-      for(let x=0;x<pw.length;x++){if(pw[x]!==null){prevM=parseKey(pw[x]).getMonth();break;}}
-    }
-    if(wi===0||prevM!==mm){
-      monthMarkers.push("<span style=\"position:absolute;left:"+(wi*13)+"px;top:-16px;font-size:10px;color:var(--muted)\">"+(mm+1)+"月</span>");
-    }
-  });
-  const grid=weeks.map(function(w){
-    const col=w.map(function(kk){
-      if(kk===null)return "<span style=\"width:11px;height:11px;border-radius:2px;background:transparent\"></span>";
-      if(kk>today)return "<span style=\"width:11px;height:11px;border-radius:2px;background:transparent\"></span>";
-      if(cur.k==="sleep"&&!growHeatHasRecord(kk,cur.k))return "<span style=\"width:11px;height:11px;border-radius:2px;background:var(--panel)\"></span>";
+  const today=g.today;
+  const CELL=growHeatCell, GAP=growHeatGap;
+  // 单个格子：空白/未来/0值给淡灰底+边框，有值给色块
+  const cellHtml=function(kk){
+    let bg, tip="";
+    if(kk===null||kk>today){
+      bg="var(--panel)";
+    }else if(cur.k==="sleep"&&!growHeatHasRecord(kk,cur.k)){
+      bg="var(--panel)";
+    }else{
       const v=growHeatValue(kk,cur.k);
-      const colc=growHeatColor(v,cur.k,0);
-      let tip;
+      bg=growHeatColor(v,cur.k,0);
       if(cur.k==="sleep"){tip=kk+" · "+(v===2?"早睡早起都完成":v===1?"完成一项":"都没完成");}
       else{const unit=cur.k==="water"?"ml":(cur.k==="exercise"?"分":"步");tip=kk+" · "+(v>0?cur.n+" "+v+unit:"无记录");}
-      return "<span title=\""+tip+"\" style=\"width:11px;height:11px;border-radius:2px;background:"+colc+";display:inline-block\"></span>";
-    }).join("");
-    return "<div style=\"display:flex;flex-direction:column;gap:3px\">"+col+"</div>";
+    }
+    return "<span title=\""+tip+"\" style=\"width:"+CELL+"px;height:"+CELL+"px;border-radius:2px;background:"+bg+";display:inline-block;box-sizing:border-box;border:1px solid var(--border)\"></span>";
+  };
+  // 星期标签列（7 行，竖排，占一列位置）
+  const labelColHtml="<div style=\"display:flex;flex-direction:column;gap:"+GAP+"px;flex:0 0 auto;margin-right:4px\">"
+    +rowLabels.map(function(r){return "<span style=\"width:"+CELL+"px;height:"+CELL+"px;font-size:10px;color:var(--muted);line-height:"+CELL+"px;text-align:center\">"+r+"</span>";}).join("")
+    +"</div>";
+  // 周列：每列一竖条
+  const weekCols=g.weeks.map(function(w){
+    return "<div style=\"display:flex;flex-direction:column;gap:"+GAP+"px;flex:0 0 auto\">"
+      +w.map(cellHtml).join("")
+      +"</div>";
   }).join("");
+  // 月份标签：绝对定位在「该月 1 号所在列」上方
+  const monthMarks=g.monthStart.map(function(col,m){
+    const left=col*(CELL+GAP); // 第 col 列的 x 起点（相对格子区，不含星期标签列）
+    return "<span style=\"position:absolute;left:"+left+"px;top:0;font-size:11px;color:var(--muted);white-space:nowrap\">"+(m+1)+"月</span>";
+  }).join("");
+  // 格子区（含星期标签列）宽度
+  const gridW=(1+g.weeks.length)*CELL+(g.weeks.length-1)*GAP+4;
   const tabBtns=tabs.map(function(t){
     const on=t.k===growHeatTab;
     const st="padding:3px 10px;border-radius:12px;border:1px solid "+(on?"var(--full)":"var(--border)")+";background:"+(on?"var(--full)":"var(--card)")+";color:"+(on?"#fff":"var(--text)")+";font-size:12px;cursor:pointer";
     return "<button onclick=\"growHeatSwitch('"+t.k+"')\" style=\""+st+"\">"+t.n+"</button>";
   }).join("");
-  const out="<div>"
-    +"<div style=\"display:flex;gap:6px;margin-bottom:8px\">"+tabBtns+"</div>"
-    +"<div style=\"position:relative;padding-top:18px;overflow-x:auto\">"
-    +"<div style=\"display:flex;flex-direction:column;gap:3px\">"
-    +rowHead
-    +"<div style=\"display:flex;gap:3px\">"+grid+"</div>"
-    +"</div>"
-    +"<div style=\"position:absolute;top:0;left:0;right:0;height:16px;pointer-events:none\">"+monthMarkers.join("")+"</div>"
+  const out="<div id=\"growHeatBox\">"
+    +"<div style=\"display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap\">"+tabBtns+"</div>"
+    +"<div style=\"position:relative;overflow-x:auto\">"
+    +"<div style=\"position:relative;margin-top:18px;display:inline-flex;align-items:flex-start;gap:"+GAP+"px\">"+labelColHtml+weekCols+"</div>"
+    +"<div style=\"position:absolute;top:0;left:"+(CELL+4)+"px;right:0\">"+monthMarks+"</div>"
     +"</div>"
     +legend
     +"</div>";
   return out;
 }
+
+// 按容器实际宽度重算格子尺寸并重绘
+function growHeatFit(){
+  growHeatFitRaf=0;
+  const box=document.getElementById("growHeatBox");
+  if(!box)return;
+  const W=box.clientWidth;
+  if(W<120)return;
+  const g=growHeatWeeks();
+  const totalCols=g.weeks.length;
+  const L=growHeatCalc(totalCols,W);
+  if(L.cell===growHeatCell&&Math.abs(L.gap-growHeatGap)<0.01)return;
+  growHeatCell=L.cell;growHeatGap=L.gap;
+  box.innerHTML=growHeatHtml();
+}
+function growHeatScheduleFit(){
+  if(growHeatFitRaf)return;
+  growHeatFitRaf=requestAnimationFrame(growHeatFit);
+}
+if(typeof window!=="undefined"&&window.addEventListener){window.addEventListener("resize",growHeatScheduleFit);}
 
 // ============ 分档天数统计（限定时间段）============
 let growStatRange="30d"; // 统计时间段：7d/30d/90d/year/custom
@@ -6967,7 +7029,14 @@ function renderGrow(){
   const nextName=(lv<60)?('下一级：Lv.'+(lv+1)+' '+growLevelName(lv+1)):'已达最高级 Lv.60';
   const earnHtml=growProgressHtml(earn,lv);
   el.innerHTML='<div style="padding:16px 0">'
-    +'<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">'
+    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
+    +'<div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px">'
+    +'<div style="font-size:14px;font-weight:600">今年打卡热力图</div>'
+    +'<div style="font-size:11px;color:var(--muted)">'+growHeatRangeLabel()+'</div>'
+    +'</div>'
+    +growHeatHtml()
+    +'</div>'
+    +'<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-top:16px">'
     +'<div style="flex:1;min-width:220px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;text-align:center">'
     +'<div style="font-size:13px;color:var(--muted);margin-bottom:8px">等级 '+lv+' · '+lvName+'</div>'
     +growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget)
@@ -6979,6 +7048,10 @@ function renderGrow(){
     +'</div>'
     +'<div style="flex:2;min-width:260px;display:flex;flex-direction:column;gap:16px">'
     +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
+    +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">完成状态统计</div>'
+    +growStatHtml()
+    +'</div>'
+    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
     +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">今日状态</div>'
     +growReportHtml()
     +'<div style="margin-top:12px;display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)">'
@@ -6989,17 +7062,10 @@ function renderGrow(){
     +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">近 7 天步数</div>'
     +growTrendHtml()
     +'</div>'
-    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
-    +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">年度热力图</div>'
-    +growHeatHtml()
-    +'</div>'
-    +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
-    +'<div style="font-size:14px;font-weight:600;margin-bottom:12px">完成状态统计</div>'
-    +growStatHtml()
-    +'</div>'
     +'</div>'
     +'</div>'
     +'</div>';
+    growHeatScheduleFit(); // 热力图按容器宽度自适应
 }
 // 悬浮球：常驻显示小人表情 + 等级，点击弹简化卡片
 function renderGrowFloat(){
