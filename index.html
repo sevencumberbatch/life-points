@@ -145,6 +145,13 @@
   .grow-float .gf-lv{position:absolute;right:-4px;bottom:-4px;min-width:20px;height:20px;padding:0 4px;border-radius:10px;background:#e0524d;color:#fff;font-size:11px;font-weight:700;line-height:20px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.25);box-sizing:border-box}
   .grow-float:hover{transform:scale(1.08)}
   .grow-float-card{position:fixed;right:10px;bottom:calc(80px + var(--sab) + var(--tabbar-h));z-index:997;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;width:240px;box-shadow:0 8px 30px rgba(0,0,0,.22)}
+  /* 养成页「完成状态统计」的时间筛选条：必须允许换行，否则两个日期框会把整页撑出横向滚动 */
+  .grow-stat-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+  .grow-stat-tools>button{flex:0 0 auto;white-space:nowrap;line-height:1.5}
+  /* 日期区间作为一个整体换行，避免「起始 至」留在上一行、「结束 查询」掉到下一行 */
+  .grow-stat-tools .gst-dates{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:0 1 auto;min-width:0}
+  .grow-stat-tools .gst-dates>button{flex:0 0 auto;white-space:nowrap;line-height:1.5}
+  .grow-stat-tools>input[type=date]{flex:0 0 auto;width:116px;max-width:100%}
   #focusPill .fp-name{font-size:var(--fs-4);color:var(--muted);margin-bottom:4px;text-align:center}
   #focusPill .fp-time{font-size:var(--fs-timer);font-weight:600;color:var(--btn);font-variant-numeric:tabular-nums;margin-bottom:10px;line-height:1.1;text-align:center}
   #focusPill .fp-bar{height:6px;background:var(--card);border:1px solid var(--border);border-radius:4px;overflow:hidden;margin-bottom:8px;display:none}
@@ -6467,7 +6474,7 @@ function switchPage(p){
   const shopP=document.getElementById('pageShop');
   const growP=document.getElementById('pageGrow');
   // 顶部 tab 与底部导航栏（移动端）同步高亮
-  const TABS={main:['tabMain','navMain'],todo:['tabTodo','navTodo'],stats:['tabStats','navStats'],packs:['tabPacks','navPacks'],shop:['tabShop','navShop'],grow:['tabGrow']};
+  const TABS={main:['tabMain','navMain'],todo:['tabTodo','navTodo'],stats:['tabStats','navStats'],packs:['tabPacks','navPacks'],shop:['tabShop','navShop'],grow:['tabGrow','navGrow']};
   [main,todo,stats,packs,shopP,growP].forEach(el=>{if(el)el.classList.add('hidden')});
   Object.keys(TABS).forEach(k=>TABS[k].forEach(id=>{
     const el=document.getElementById(id);if(el)el.classList.remove('active');
@@ -6677,8 +6684,10 @@ const GROW_HEAT_TIERS={
   water:[0,500,1000,1500,2000],
   exercise:[0,15,30],
 };
-// 睡眠三态颜色：都完成=白 / 完成一个=灰 / 都没=黑
-const GROW_SLEEP_COLORS=["#000000","#888888","#ffffff"];
+// 四个维度各固定一个颜色：步数绿、喝水蓝、锻炼红、睡眠紫，靠深浅表示档位
+const GROW_HEAT_BASE={steps:[76,175,80],water:[33,150,243],exercise:[244,67,54],sleep:[156,39,176]};
+// 档位透明度：越靠后越实（0 档不画，走 --panel）
+const GROW_HEAT_ALPHA=[0.30,0.48,0.66,0.84];
 function growHeatValue(k, tab){
   const d=DB.days[k];
   if(!d)return 0;
@@ -6705,47 +6714,34 @@ function growHeatHasRecord(k, tab){
   return true;
 }
 function growHeatColor(v, tab, max){
-  if(tab==="sleep"){
-    // 睡眠离散三态，无记录则透明
-    return GROW_SLEEP_COLORS[v]||"#000000";
-  }
   if(v<=0)return "var(--panel)";
+  const base=GROW_HEAT_BASE[tab]||GROW_HEAT_BASE.steps;
+  if(tab==="sleep"){
+    const a=v>=2?1:0.42;
+    return "rgba("+base[0]+","+base[1]+","+base[2]+","+a+")";
+  }
   const tiers=GROW_HEAT_TIERS[tab]||GROW_HEAT_TIERS.steps;
-  // 找 v 落在哪个档位
   let level=0;
-  for(let i=1;i<tiers.length;i++){if(v>=tiers[i])level=i;}
-  let base;
-  if(tab==="steps")base=[154,205,80];
-  else if(tab==="water")base=[66,165,245];
-  else base=[239,83,80];
-  const alpha=(0.25+level*0.18).toFixed(2);
-  return "rgba("+base[0]+","+base[1]+","+base[2]+","+alpha+")";
+  for(let i=1;i<tiers.length;i++){if(v>=tiers[i])level=i-1;}
+  const a=GROW_HEAT_ALPHA[Math.min(level,GROW_HEAT_ALPHA.length-1)];
+  return "rgba("+base[0]+","+base[1]+","+base[2]+","+a+")";
 }
-// 图例：每个颜色下面配具体数字（睡眠则配 白/灰/黑 说明）
+// 图例：每档一个色块 + 起始数值（睡眠则说明 1 项 / 2 项）
 function growHeatLegend(cur){
-  if(cur.k==="sleep"){
-    const items=[
-      {c:GROW_SLEEP_COLORS[2],t:"都完成"},{c:GROW_SLEEP_COLORS[1],t:"完成一个"},{c:GROW_SLEEP_COLORS[0],t:"都没完成"}
-    ];
-    return "<div style=\"display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:10px;flex-wrap:wrap\">"
-      +items.map(function(it){return "<span style=\"display:inline-flex;align-items:center;gap:3px\"><span style=\"width:11px;height:11px;border-radius:2px;background:"+it.c+";border:1px solid var(--border)\"></span>"+it.t+"</span>";}).join("")
-      +"</div>";
-  }
-  const tiers=GROW_HEAT_TIERS[cur.k]||GROW_HEAT_TIERS.steps;
-  let base;
-  if(cur.k==="steps")base=[154,205,80];
-  else if(cur.k==="water")base=[66,165,245];
-  else base=[239,83,80];
-  const unit=cur.k==="water"?"ml":(cur.k==="exercise"?"分":"步");
-  // 生成每档：色块 + 数字（tiers[i] 是该档起点，即「达到这个数开始用这个颜色」）
+  const base=GROW_HEAT_BASE[cur.k]||GROW_HEAT_BASE.steps;
+  const sw=function(a){return "rgba("+base[0]+","+base[1]+","+base[2]+","+a+")";};
   let items="";
-  const labels=tiers.map(function(t){return t+unit;});
-  for(let i=1;i<tiers.length;i++){
-    const alpha=(0.25+i*0.18).toFixed(2);
-    const c="rgba("+base[0]+","+base[1]+","+base[2]+","+alpha+")";
-    items+="<span style=\"display:inline-flex;align-items:center;gap:3px\"><span style=\"width:11px;height:11px;border-radius:2px;background:"+c+"\"></span>"+tiers[i]+unit+"</span>";
+  if(cur.k==="sleep"){
+    items="<span style=\"display:inline-flex;align-items:center;gap:3px\"><span style=\"width:11px;height:11px;border-radius:2px;background:"+sw(0.42)+";border:1px solid var(--border)\"></span>完成 1 项</span>"
+      +"<span style=\"display:inline-flex;align-items:center;gap:3px\"><span style=\"width:11px;height:11px;border-radius:2px;background:"+sw(1)+";border:1px solid var(--border)\"></span>两项都完成</span>";
+  }else{
+    const tiers=GROW_HEAT_TIERS[cur.k]||GROW_HEAT_TIERS.steps;
+    const unit=cur.k==="water"?"ml":(cur.k==="exercise"?"分":"步");
+    for(let i=1;i<tiers.length;i++){
+      items+="<span style=\"display:inline-flex;align-items:center;gap:3px\"><span style=\"width:11px;height:11px;border-radius:2px;background:"+sw(GROW_HEAT_ALPHA[Math.min(i-1,GROW_HEAT_ALPHA.length-1)])+";border:1px solid var(--border)\"></span>≥"+tiers[i]+unit+"</span>";
+    }
   }
-  return "<div style=\"display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-top:10px;flex-wrap:wrap\">"+items+"</div>";
+  return "<div style=\"display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);margin-top:10px;flex-wrap:wrap\">"+items+"</div>";
 }
 function growHeatRangeLabel(){
   const now=new Date();
@@ -6787,26 +6783,19 @@ function growHeatWeeks(){
   return {weeks:weeks,monthStart:monthStart,year:year,today:todayKey()};
 }
 
-// 按容器宽度 W 精确算尺寸：整行铺满、右侧不留空、无滚动条
-// 总宽 = 星期标签列(1*cell + LAB) + totalCols*cell + (totalCols-1)*gap
-// cell 上限 20、下限 11；剩余空间全部摊进列间距 gap（精确到小数，保证整行铺满）
+// 按容器宽度算尺寸，目标是「整年一屏、绝不横向滚动」
+// 总宽 = 星期标签列(LABW) + 53*cell + 52*gap ≤ W；格子最小 4、列间距可为 0（375px 小屏也放得下整年）
 function growHeatCalc(totalCols,W){
-  const LAB=4, MIN=11, MAX=20, GBASE=3, GMAX=10;
-  // 先按 gap=3 估 cell
-  let cell=Math.floor((W-LAB-GBASE*(totalCols-1))/(1+totalCols));
-  cell=Math.max(MIN,Math.min(MAX,cell));
-  // 剩余空间摊给 (totalCols-1) 个列间距
-  const used=(1+totalCols)*cell+LAB;
-  const extra=Math.max(0,W-used);
-  let gap=extra/(totalCols-1);
-  gap=Math.max(GBASE,Math.min(gap,GMAX));
-  // 若 gap 到上限仍超出，压缩 cell
-  let width=(1+totalCols)*cell+(totalCols-1)*gap+LAB;
-  if(width>W+0.5&&cell>MIN){
-    cell=Math.max(MIN,Math.floor((W-LAB-(totalCols-1)*gap)/(1+totalCols)));
-    width=(1+totalCols)*cell+(totalCols-1)*gap+LAB;
-  }
-  return {cell:cell,gap:Math.round(gap*100)/100,lab:LAB,width:width};
+  const LABW=15, CELLMIN=4, CELLMAX=18, GAPMIN=0, GAPMAX=3;
+  let cell=Math.floor((W-LABW-GAPMIN*(totalCols-1))/totalCols);
+  cell=Math.max(CELLMIN,Math.min(CELLMAX,cell));
+  let gap=(W-LABW-cell*totalCols)/(totalCols-1);
+  gap=Math.max(GAPMIN,Math.min(GAPMAX,gap));
+  // 还有余量就回填给格子（大屏上格子更大），但不许溢出
+  const rest=W-LABW-cell*totalCols-(totalCols-1)*gap;
+  if(rest>=totalCols&&cell<CELLMAX)cell+=Math.min(Math.floor(rest/totalCols),CELLMAX-cell);
+  const width=LABW+cell*totalCols+(totalCols-1)*gap;
+  return {cell:cell,gap:Math.round(gap*100)/100,lab:LABW,width:width};
 }
 
 function growHeatHtml(){
@@ -6816,11 +6805,15 @@ function growHeatHtml(){
   const legend=growHeatLegend(cur);
   const rowLabels=["一","二","三","四","五","六","日"];
   const today=g.today;
-  const CELL=growHeatCell, GAP=growHeatGap;
-  // 单个格子：空白/未来/0值给淡灰底+边框，有值给色块
+  const CELL=growHeatCell, GAP=growHeatGap, LABW=15;
+  // 单个格子：月初/年末的占位格完全不画（否则 1 月 1 日之前的周一~周三会像是"有数据"）；
+  // 未来日期给淡灰底；有值给色块；今天多一圈实线
   const cellHtml=function(kk){
+    if(kk===null){
+      return "<span style=\"width:"+CELL+"px;height:"+CELL+"px;display:inline-block\"></span>";
+    }
     let bg, tip="";
-    if(kk===null||kk>today){
+    if(kk>today){
       bg="var(--panel)";
     }else if(cur.k==="sleep"&&!growHeatHasRecord(kk,cur.k)){
       bg="var(--panel)";
@@ -6830,11 +6823,12 @@ function growHeatHtml(){
       if(cur.k==="sleep"){tip=kk+" · "+(v===2?"早睡早起都完成":v===1?"完成一项":"都没完成");}
       else{const unit=cur.k==="water"?"ml":(cur.k==="exercise"?"分":"步");tip=kk+" · "+(v>0?cur.n+" "+v+unit:"无记录");}
     }
-    return "<span title=\""+tip+"\" style=\"width:"+CELL+"px;height:"+CELL+"px;border-radius:2px;background:"+bg+";display:inline-block;box-sizing:border-box;border:1px solid var(--border)\"></span>";
+    const bd=(kk&&kk===today)?"var(--text)":"var(--border)";
+    return "<span title=\""+tip+"\" style=\"width:"+CELL+"px;height:"+CELL+"px;border-radius:2px;background:"+bg+";display:inline-block;box-sizing:border-box;border:1px solid "+bd+"\"></span>";
   };
-  // 星期标签列（7 行，竖排，占一列位置）
-  const labelColHtml="<div style=\"display:flex;flex-direction:column;gap:"+GAP+"px;flex:0 0 auto;margin-right:4px\">"
-    +rowLabels.map(function(r){return "<span style=\"width:"+CELL+"px;height:"+CELL+"px;font-size:10px;color:var(--muted);line-height:"+CELL+"px;text-align:center\">"+r+"</span>";}).join("")
+  // 星期标签列（7 行竖排，占一列位置）
+  const labelColHtml="<div style=\"display:flex;flex-direction:column;gap:"+GAP+"px;flex:0 0 auto;width:"+(LABW-2)+"px;margin-right:2px\">"
+    +rowLabels.map(function(r){return "<span style=\"height:"+CELL+"px;font-size:"+Math.max(8,Math.min(10,CELL-2))+"px;color:var(--muted);line-height:"+CELL+"px;text-align:center\">"+r+"</span>";}).join("")
     +"</div>";
   // 周列：每列一竖条
   const weekCols=g.weeks.map(function(w){
@@ -6842,23 +6836,26 @@ function growHeatHtml(){
       +w.map(cellHtml).join("")
       +"</div>";
   }).join("");
-  // 月份标签：绝对定位在「该月 1 号所在列」上方
+  // 月份标签：对齐到该月 1 号所在那一列，靠右的月份改成右对齐，避免超出卡片
+  const totalW=LABW+g.weeks.length*(CELL+GAP);
   const monthMarks=g.monthStart.map(function(col,m){
-    const left=col*(CELL+GAP); // 第 col 列的 x 起点（相对格子区，不含星期标签列）
-    return "<span style=\"position:absolute;left:"+left+"px;top:0;font-size:11px;color:var(--muted);white-space:nowrap\">"+(m+1)+"月</span>";
+    const x=LABW+col*(CELL+GAP);
+    const align=(totalW-x<24)?"right":"left";
+    return "<span style=\"position:absolute;left:"+x+"px;top:0;font-size:10px;color:var(--muted);white-space:nowrap"+(align==="right"?";transform:translateX(-100%)":"")+"\">"+(m+1)+"月</span>";
   }).join("");
-  // 格子区（含星期标签列）宽度
-  const gridW=(1+g.weeks.length)*CELL+(g.weeks.length-1)*GAP+4;
   const tabBtns=tabs.map(function(t){
     const on=t.k===growHeatTab;
-    const st="padding:3px 10px;border-radius:12px;border:1px solid "+(on?"var(--full)":"var(--border)")+";background:"+(on?"var(--full)":"var(--card)")+";color:"+(on?"#fff":"var(--text)")+";font-size:12px;cursor:pointer";
+    const base=GROW_HEAT_BASE[t.k]||GROW_HEAT_BASE.steps;
+    const st=on
+      ?("padding:3px 10px;border-radius:12px;border:1px solid rgba("+base[0]+","+base[1]+","+base[2]+",.9);background:rgba("+base[0]+","+base[1]+","+base[2]+",.16);color:rgb("+base[0]+","+base[1]+","+base[2]+");font-size:12px;font-weight:600;cursor:pointer")
+      :("padding:3px 10px;border-radius:12px;border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:12px;cursor:pointer");
     return "<button onclick=\"growHeatSwitch('"+t.k+"')\" style=\""+st+"\">"+t.n+"</button>";
   }).join("");
   const out="<div id=\"growHeatBox\">"
     +"<div style=\"display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap\">"+tabBtns+"</div>"
-    +"<div style=\"position:relative;overflow-x:auto\">"
-    +"<div style=\"position:relative;margin-top:18px;display:inline-flex;align-items:flex-start;gap:"+GAP+"px\">"+labelColHtml+weekCols+"</div>"
-    +"<div style=\"position:absolute;top:0;left:"+(CELL+4)+"px;right:0\">"+monthMarks+"</div>"
+    +"<div style=\"position:relative;padding-top:14px\">"
+    +"<div style=\"position:absolute;left:0;top:0\">"+monthMarks+"</div>"
+    +"<div style=\"display:flex;align-items:flex-start;gap:"+GAP+"px\">"+labelColHtml+weekCols+"</div>"
     +"</div>"
     +legend
     +"</div>";
@@ -6880,6 +6877,10 @@ function growHeatFit(){
   box.innerHTML=growHeatHtml();
 }
 function growHeatScheduleFit(){
+  // 页面已可见时立刻按真实宽度重排：否则切到养成页的第一帧会先按默认格子画出超宽的整年网格，
+  // 手机上会短暂横向溢出（页面被撑宽再弹回来）。宽度还是 0 时才退回下一帧再算。
+  const box=document.getElementById("growHeatBox");
+  if(box&&box.clientWidth>=120){growHeatFit();return;}
   if(growHeatFitRaf)return;
   growHeatFitRaf=requestAnimationFrame(growHeatFit);
 }
@@ -6932,7 +6933,7 @@ function growStatHtml(){
       const cnt=[0,0,0];
       keys.forEach(function(k){cnt[t.val(k)]++;});
       const labels=["都没完成","完成一项","都完成"];
-      const colors=["#000000","#888888","#ffffff"];
+      const colors=["var(--panel)","rgba(156,39,176,.42)","#9c27b0"];
       let rows="";
       for(let i=0;i<3;i++){
         rows+="<div style=\"display:flex;justify-content:space-between;font-size:12px;color:var(--muted);padding:2px 0\"><span><span style=\"display:inline-block;width:10px;height:10px;border-radius:2px;background:"+colors[i]+";border:1px solid var(--border);margin-right:6px;vertical-align:middle\"></span>"+labels[i]+"</span><span style=\"color:var(--text);font-weight:600\">"+cnt[i]+"天</span></div>";
@@ -6977,7 +6978,7 @@ function growStatHtml(){
   })();
   return "<div>"
     +"<div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px\">"
-    +"<div style=\"display:flex;gap:6px\">"+rangeBtns+customBtn+"</div>"
+    +"<div class=\"grow-stat-tools\">"+rangeBtns+"<span class=\"gst-dates\">"+customBtn+"</span></div>"
     +"<span style=\"font-size:12px;color:var(--muted)\">"+rangeLabel+"</span>"
     +"</div>"
     +"<div style=\"display:flex;gap:12px;flex-wrap:wrap\">"+cards+"</div>"
@@ -7337,8 +7338,12 @@ installPWA();
 load();
 applyTheme(getTheme());
 applyDiscreet(isDiscreet());
-// 底部 tabbar 等节点在本脚本之后才解析，DOM 就绪后再套一次（幂等：原文已缓存）
-document.addEventListener('DOMContentLoaded',()=>applyDiscreet(isDiscreet()));
+// 底部 tabbar、悬浮养成球等节点在本脚本之后才解析，DOM 就绪后再套一次（幂等：原文已缓存）
+document.addEventListener('DOMContentLoaded',()=>{
+  applyDiscreet(isDiscreet());
+  // 悬浮球同理：它的节点排在脚本之后才解析，首屏 render() 时还不存在，不补这一次就会一直是个空圈
+  if(typeof renderGrowFloat==='function')renderGrowFloat();
+});
 document.getElementById('datePick').value=curDate;
 // 日期选择器：清空（用户按 Esc 或删掉日期）时 e.target.value===''，
 // 若不 guard 会把 curDate 置为 ''，之后所有打卡都写进 DB.days[''] 这一天 —— 静默串数据且很难发现。
@@ -7367,8 +7372,8 @@ if(isAuthed()){
 }
 </script>
 <div id="focusPill" class="hidden" onclick="toggleFocusPill()"></div>
-<div id="growFloat" class="grow-float" onclick="toggleGrowFloat()" style="display:none"></div>
-<div id="growFloatCard" class="grow-float-card" style="display:none"></div>
+
+<!-- 养成入口已挪到移动端底部导航（养成），不再用悬浮球：手机上它会挡住卡片和按钮 -->
 
 <!-- 移动端底部导航栏：手机上常驻，单手即可切换三个页面 -->
 <nav class="tabbar" id="tabbar" aria-label="页面导航">
@@ -7377,6 +7382,7 @@ if(isAuthed()){
   <button class="tab" id="navShop" onclick="switchPage('shop')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8h13l-1 12h-11z"/><path d="M9 8a3 3 0 0 1 6 0"/></svg></span><span data-dt="支">兑换</span></button>
   <button class="tab" id="navTodo" onclick="switchPage('todo')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h8l6 6v10H5z"/><path d="M13 4v6h6"/><path d="M8 14h7M8 17h5"/></svg></span><span data-dt="笔">便签</span></button>
   <button class="tab" id="navPacks" onclick="switchPage('packs')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M9 7v10"/></svg></span><span data-dt="次">次数</span></button>
+  <button class="tab" id="navGrow" onclick="switchPage('grow')"><span class="ti" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20c0-3.4 2.9-5.6 6.5-5.6s6.5 2.2 6.5 5.6"/></svg></span><span data-dt="养">养成</span></button>
 </nav>
 </body>
 </html>
