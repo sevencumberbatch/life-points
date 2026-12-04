@@ -860,6 +860,14 @@
   .bal-float.neg{color:var(--neg)}
   @keyframes balFloat{0%{opacity:0;transform:translateY(6px)}18%{opacity:1;transform:translateY(0)}
     70%{opacity:1;transform:translateY(-6px)}100%{opacity:0;transform:translateY(-12px)}}
+  /* 5) 周常关卡：本周新到账的星星，飘一下就让位（不长期占位） */
+  .week-star-pop{display:inline-block;margin-left:6px;font-size:var(--fs-2);font-weight:700;color:var(--gold);
+    animation:weekStarPop 1.6s ease-out both;font-variant-numeric:tabular-nums}
+  @keyframes weekStarPop{0%{opacity:0;transform:translateY(4px) scale(.92)}18%{opacity:1;transform:translateY(0) scale(1.04)}
+    55%{opacity:1;transform:translateY(-2px)}100%{opacity:0;transform:translateY(-10px)}}
+  /* 6) 每日事件卡：翻开时只动 transform/opacity，不触发重排 */
+  .day-event-in{animation:dayEventIn .42s cubic-bezier(.2,.8,.3,1) both}
+  @keyframes dayEventIn{0%{opacity:0;transform:translateY(8px) scale(.98)}100%{opacity:1;transform:none}}
   /* 只给读屏软件看的播报区 */
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
@@ -2301,6 +2309,37 @@ function mergeSyncData(local,cloud){
       }
     });
     out.signins=Object.values(map);
+  }
+  // 5d) 周常关卡星星：按周只取较大值。星星「达成即到账、之后不回收」，所以单向取大才是幂等的；
+  //     两端各自通关也只得到较大的那一份，不会 1+1=2 重复领。
+  if(cloud.weekStars&&typeof cloud.weekStars==='object'&&!Array.isArray(cloud.weekStars)){
+    out.weekStars=(out.weekStars&&typeof out.weekStars==='object'&&!Array.isArray(out.weekStars))?out.weekStars:{};
+    Object.keys(cloud.weekStars).forEach(function(k){
+      const a=Number(out.weekStars[k])||0, b=Number(cloud.weekStars[k])||0;
+      if(b>a)out.weekStars[k]=b;
+    });
+  }
+  // 5e) 周常目标选择：同一周以本地为准，云端只补本地没有的周。
+  //     反过来做会把「刚在手机上选好的三项」用电脑上的旧选择盖掉。
+  if(cloud.weekPick&&typeof cloud.weekPick==='object'&&!Array.isArray(cloud.weekPick)){
+    out.weekPick=(out.weekPick&&typeof out.weekPick==='object'&&!Array.isArray(out.weekPick))?out.weekPick:{};
+    Object.keys(cloud.weekPick).forEach(function(k){
+      if(!Array.isArray(out.weekPick[k])&&Array.isArray(cloud.weekPick[k]))out.weekPick[k]=cloud.weekPick[k];
+    });
+  }
+  // 5f) 每日挑战：题目（dayQuest）同一日期以本地为准，云端只补缺；
+  //     已领奖励（questStars）按日期取较大值，多设备不会重复领同一颗星。
+  if(cloud.dayQuest&&typeof cloud.dayQuest==='object'&&!Array.isArray(cloud.dayQuest)){
+    out.dayQuest=(out.dayQuest&&typeof out.dayQuest==='object'&&!Array.isArray(out.dayQuest))?out.dayQuest:{};
+    Object.keys(cloud.dayQuest).forEach(function(k){
+      if(typeof out.dayQuest[k]!=='string'&&typeof cloud.dayQuest[k]==='string')out.dayQuest[k]=cloud.dayQuest[k];
+    });
+  }
+  if(cloud.questStars&&typeof cloud.questStars==='object'&&!Array.isArray(cloud.questStars)){
+    out.questStars=(out.questStars&&typeof out.questStars==='object'&&!Array.isArray(out.questStars))?out.questStars:{};
+    Object.keys(cloud.questStars).forEach(function(k){
+      if((Number(cloud.questStars[k])||0)>(Number(out.questStars[k])||0))out.questStars[k]=cloud.questStars[k];
+    });
   }
   // 6) 专注零头跨设备合并：按设备维度记账（-43 改为与 *Dev 计数同规则）
   // 旧写法「同设备取较大值」和计数桶犯的是同一个错：把零头减回来（比如清掉挂机时长）会被云端旧值弹回。
@@ -7019,6 +7058,312 @@ function growBarsHtml(){
     +'</div>'
     +'</div>';
 }
+/* ============ 周常关卡 ============
+   设计要点：
+   · 不新增任何输入，全部由当天真实记录判定（有记录 / 步数 / 喝水 / 运动 / 早睡早起 / 不吃外卖）
+   · 每周三关：保底（大概率能过）、主力（要努一下）、挑战（难，但只在三者全过时才有额外奖励）
+   · 难度按历史真实水平配：近 8 周平均每周 8000 步只有 0.5 天、喝水满 8 杯 0 天、不吃外卖 1.5 天，
+     所以步数门槛定在 6000 而不是 8000 当主力，喝水/运动/早睡只要求 1 天当挑战
+   · 星星只用于之后的装饰与家具，不进 G，避免给积分兑换体系注水
+   · 星星按周记在 DB.weekStars[周一日期]，只增不减、多设备按周取最大值，天然幂等不会重复领 */
+const WEEK_GOAL_TYPES={
+  days:{n:'有记录'},
+  days3:{n:'有记录'},
+  days4:{n:'有记录'},
+  steps6:{n:'步数 ≥6000 步'},
+  steps8:{n:'步数 ≥8000 步'},
+  water8:{n:'喝水满 8 杯'},
+  ex15:{n:'运动 ≥15 分钟'},
+  early:{n:'早睡早起'},
+  rise:{n:'早起'},
+  shower:{n:'洗澡'},
+  misc:{n:'完成杂事'},
+  nt:{n:'不吃外卖'}
+};
+function weekGoalHit(k,dk){
+  const d=DB.days[dk];if(!d)return false;
+  switch(k){
+    case 'days': case 'days3': case 'days4': return !isBlankDay(dk);
+    case 'steps6': return ((d.c&&d.c.steps)||0)>=6000;
+    case 'steps8': return ((d.c&&d.c.steps)||0)>=8000;
+    case 'water8': return !!d.t&&waterCupsDone(d)>=8;
+    case 'ex15': return growExerciseMin(d)>=15;
+    case 'early': return !!(d.t&&d.t.earlySleep&&d.t.earlyRise);
+    case 'rise': return !!(d.t&&d.t.earlyRise);
+    case 'shower': return !!(d.t&&d.t.shower);
+    case 'misc': return (d.misc||[]).some(function(m){return m&&m.done});
+    case 'nt': return !!(d.t&&d.t.noTakeout);
+  }
+  return false;
+}
+// 三档池子，难度按近 10 周真实达成率分层（平均每周达标天数）：
+//   easy ≥1.5：有记录 3~4 天（3.5）
+//   mid 0.5~1.5：步数 6000/8000、不吃外卖（1.5）、早起（0.8）
+//   hard <0.5：喝水 8 杯、运动 15 分、早睡早起、洗澡（0.4）、杂事（0.3）
+const WEEK_EASY_POOL=[['days3',3],['days4',4]];
+const WEEK_MID_POOL=[['steps6',1],['steps8',1],['nt',2],['rise',1]];
+const WEEK_HARD_POOL=[['water8',1],['ex15',1],['early',1],['shower',1],['misc',1]];
+const WEEK_NAMES=['先站稳','找回手感','补一口气','稳住节奏','再来一次','慢慢变好','别断线','走完这段'];
+const WEEK_EPOCH='2026-01-05'; // 该周为第 1 关（周一）
+function weekIndex(wk){return Math.round((parseKey(wk)-parseKey(WEEK_EPOCH))/604800000)}
+// 每周伪随机。种子只取「周序号」，所以同一周在任何设备、刷新多少次，抽到的都是同一组目标；
+// 相邻周用不同的乘法常量打散，避免出现「隔一周又一样」的规律感。
+function weekRng(seed){
+  let a=(seed*2654435761+1013904223)>>>0;
+  return function(){
+    a=(a+0x6D2B79F5)>>>0;
+    let t=a;
+    t=Math.imul(t^(t>>>15),t|1);
+    t^=t+Math.imul(t^(t>>>7),t|61);
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+// 每周先发 4 个候选（保底 / 主力 / 挑战 / 任意一档），玩家自己挑 3 个来打：
+// 第一次有「这周我决定怎么过」的取舍，而不是系统把三个任务拍在脸上。
+// 候选只用周序号做种子，同一周任何设备抽到的 4 个一样，选中的结果靠 DB.weekPick 同步。
+function weekCandidates(wk){
+  const wi=weekIndex(wk), rnd=weekRng(wi);
+  const pick=function(arr){return arr[Math.floor(rnd()*arr.length)]};
+  const name=WEEK_NAMES[Math.floor(rnd()*WEEK_NAMES.length)];
+  const all=WEEK_EASY_POOL.concat(WEEK_MID_POOL,WEEK_HARD_POOL);
+  const used=[], cands=[];
+  const take=function(pool){
+    let g=null;
+    for(let i=0;i<16;i++){const c=pick(pool);if(used.indexOf(c[0])<0){g=c;break}}
+    if(!g){for(let i=0;i<pool.length;i++){if(used.indexOf(pool[i][0])<0){g=pool[i];break}}}
+    if(g){used.push(g[0]);cands.push(g)}
+  };
+  // 难度自适应：上周满星（5 星）说明三档都吃得住，整体上浮一档；上周 0 星说明打不动，整体下浮一档。
+  // 没有上周记录（第一次用）不偏移，否则开局就被降难度。
+  const prev=weekStarsOf(shiftKey(wk,-7));
+  const shift=prev===null?0:(prev>=5?1:(prev<=0?-1:0));
+  const pools=[WEEK_EASY_POOL,WEEK_MID_POOL,WEEK_HARD_POOL];
+  const at=function(i){return pools[Math.max(0,Math.min(2,i+shift))]};
+  take(at(0));take(at(1));take(at(2));take(all);
+  return {no:wi+1,name:name,cands:cands};
+}
+// 周连击：从上周往前数「拿到过星星的周」，本周还没结束所以不参与
+function weekStarsOf(wk){
+  const m=DB.weekStars;
+  return (m&&typeof m[wk]==='number')?m[wk]:null;
+}
+function weekStreak(){
+  let wk=shiftKey(weekStart(todayKey()),-7), n=0;
+  for(let i=0;i<80;i++){
+    const s=weekStarsOf(wk);
+    if(s&&s>0){n++;wk=shiftKey(wk,-7)}else break;
+  }
+  return n;
+}
+// 日连击：连续「有记录」的天数。今天还没记录不算断（一天没结束），从昨天往前数
+function dayStreak(){
+  let k=todayKey(), n=0;
+  if(isBlankDay(k))k=shiftKey(k,-1);
+  for(let i=0;i<200;i++){
+    if(!isBlankDay(k)){n++;k=shiftKey(k,-1)}else break;
+  }
+  return n;
+}
+function weekPickRaw(wk){
+  const m=DB.weekPick;
+  return (m&&Array.isArray(m[wk]))?m[wk].slice():[];
+}
+function weekPickOf(wk){
+  const r=weekPickRaw(wk);
+  return r.length===3?r:null;
+}
+function weekLevelDef(wk){
+  const base=weekCandidates(wk), sel=weekPickOf(wk), goals=[];
+  if(sel)sel.forEach(function(k){
+    for(let i=0;i<base.cands.length;i++)if(base.cands[i][0]===k){goals.push(base.cands[i]);return}
+  });
+  return {no:base.no,name:base.name,cands:base.cands,goals:goals,picked:goals.length===3};
+}
+// 点候选：选中/取消；满 3 个就开打。星星还没到账前都可以改，到账后锁定（否则能靠反复改选刷星）
+function weekTogglePick(k){
+  const wk=weekStart(todayKey());
+  const cur=weekPickRaw(wk);
+  const i=cur.indexOf(k);
+  if(i>=0)cur.splice(i,1);
+  else{if(cur.length>=3)return;cur.push(k)}
+  if(!DB.weekPick||typeof DB.weekPick!=='object')DB.weekPick={};
+  DB.weekPick[wk]=cur;
+  save();renderGrow();
+}
+function weekResetPick(){
+  const wk=weekStart(todayKey());
+  if((Number((DB.weekStars||{})[wk])||0)>0)return;
+  if(!DB.weekPick||typeof DB.weekPick!=='object')DB.weekPick={};
+  delete DB.weekPick[wk];
+  save();renderGrow();
+}
+/* ============ 每日挑战 ============
+   每天一张独立小挑战，完成 +1⭐，和周常完全解耦：
+   · 不依赖「本周选了什么」，所以不会出现「抽到用不上的卡」
+   · 抽哪张由日期确定性决定（同一天两台设备一致），进养成页即揭示
+   · 只发星星（装修用），不发 G，不影响兑换体系
+   · 星星记在 DB.questStars[日期]=1，每天最多一颗，多设备按日期取并集不会重复 */
+const DAY_QUESTS=[
+  {id:'steps5', t:'走满 5000 步', u:'步', target:5000, cur:function(d){return (d.c&&d.c.steps)||0}},
+  {id:'steps8', t:'走满 8000 步', u:'步', target:8000, cur:function(d){return (d.c&&d.c.steps)||0}},
+  {id:'water6', t:'喝满 6 杯水', u:'杯', target:6, cur:function(d){return d.t?waterCupsDone(d):0}},
+  {id:'water8', t:'喝满 8 杯水', u:'杯', target:8, cur:function(d){return d.t?waterCupsDone(d):0}},
+  {id:'ex15', t:'运动 15 分钟', u:'分钟', target:15, cur:function(d){return growExerciseMin(d)}},
+  {id:'misc1', t:'完成 1 件杂事', u:'件', target:1, cur:function(d){return (d.misc||[]).filter(function(m){return m&&m.done}).length}},
+  {id:'rise', t:'早起一次', u:'次', target:1, cur:function(d){return d.t&&d.t.earlyRise?1:0}},
+  {id:'nt', t:'今天不点外卖', u:'次', target:1, cur:function(d){return d.t&&d.t.noTakeout?1:0}},
+  {id:'shower', t:'洗个澡', u:'次', target:1, cur:function(d){return d.t&&d.t.shower?1:0}},
+  {id:'study1', t:'学习打卡 1 次', u:'次', target:1, cur:function(d){return (d.c&&d.c.studyDone)||0}}
+];
+function daySeed(dk){
+  let h=0;
+  for(let i=0;i<dk.length;i++)h=(h*131+dk.charCodeAt(i))>>>0;
+  return h;
+}
+function dayQuestDef(dk){
+  const m=DB.dayQuest;
+  let id=(m&&typeof m[dk]==='string')?m[dk]:'';
+  if(!id){
+    id=DAY_QUESTS[daySeed(dk)%DAY_QUESTS.length].id;
+    if(!DB.dayQuest||typeof DB.dayQuest!=='object')DB.dayQuest={};
+    DB.dayQuest[dk]=id;save();
+  }
+  for(let i=0;i<DAY_QUESTS.length;i++)if(DAY_QUESTS[i].id===id)return DAY_QUESTS[i];
+  return DAY_QUESTS[0];
+}
+let _dayQuestGain=0;
+function dayQuestState(){
+  const dk=todayKey(), def=dayQuestDef(dk), d=getDay(dk);
+  const cur=Math.max(0,Math.round(def.cur(d)||0));
+  const done=cur>=def.target;
+  let claimed=!!((DB.questStars||{})[dk]);
+  if(done&&!claimed){
+    if(!DB.questStars||typeof DB.questStars!=='object')DB.questStars={};
+    DB.questStars[dk]=1;save();claimed=true;_dayQuestGain=1;
+  }
+  return {dk:dk,def:def,cur:cur,done:done,claimed:claimed};
+}
+function dayQuestHtml(){
+  const st=dayQuestState(), md=st.dk.slice(5).replace('-','/');
+  const pct=Math.min(100,Math.round(st.cur/st.def.target*100));
+  const c=st.done?'var(--gold)':'var(--muted)';
+  const gain=_dayQuestGain>0?('<span class="week-star-pop">⭐ +'+_dayQuestGain+'</span>'):'';
+  _dayQuestGain=0;
+  return '<div class="day-event-in" style="background:var(--card);border:1px solid '+(st.done?'var(--gold)':'var(--border)')
+    +';border-radius:16px;padding:16px 20px;margin-bottom:16px">'
+    +'<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">'
+    +'<div style="font-size:14px;font-weight:600"><span data-dt="挑">今日挑战</span>'
+    +'<span style="font-weight:500;color:var(--muted);font-size:12px"> · '+md+'</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);white-space:nowrap">'+(st.done?'+1⭐ 已到账':'完成 +1⭐')+gain+'</div>'
+    +'</div>'
+    +'<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:6px">'
+    +'<span style="font-size:15px;font-weight:600">'+st.def.t+'</span>'
+    +'<span style="font-size:12px;color:'+c+';font-variant-numeric:tabular-nums">'+st.cur+'/'+st.def.target+' '+st.def.u+'</span>'
+    +'</div>'
+    +'<div style="height:4px;background:var(--panel);border-radius:2px;margin-top:8px;overflow:hidden">'
+    +'<div style="height:100%;width:'+pct+'%;border-radius:2px;background:'+(st.done?'var(--gold)':'var(--border)')+'"></div>'
+    +'</div>'
+    +(st.done?'':'<div style="font-size:11px;color:var(--muted);margin-top:6px">还差 '+(st.def.target-st.cur)+' '+st.def.u+'</div>')
+    +'</div>';
+}
+function weekProg(wk){
+  const def=weekLevelDef(wk), today=todayKey(), rows=[];
+  def.goals.forEach(function(g){
+    const k=g[0], target=g[1];
+    let got=0;
+    for(let i=0;i<7;i++){
+      const dk=shiftKey(wk,i);
+      if(dk>today)break;               // 未来日期不计
+      if(weekGoalHit(k,dk))got++;
+    }
+    rows.push({k:k,target:target,got:Math.min(got,target),done:got>=target});
+  });
+  const done=rows.filter(function(r){return r.done}).length;
+  return {def:def,rows:rows,done:done,stars:done+(done===3?2:0)};
+}
+function weekStarTotal(){
+  let s=0;
+  const m=DB.weekStars||{};
+  Object.keys(m).forEach(function(k){s+=Number(m[k])||0});
+  // 每日挑战的星星也算进总数（每天一颗，按日期记账）
+  const q=DB.questStars||{};
+  Object.keys(q).forEach(function(k){s+=Number(q[k])||0});
+  return s;
+}
+// 结算：本周星星只增不减（达成即到账，之后改数据也不回收，符合游戏直觉）
+let _weekGain=0;
+function weekSettle(prog){
+  if(!DB.weekStars||typeof DB.weekStars!=='object')DB.weekStars={};
+  const wk=weekStart(todayKey()), cur=Number(DB.weekStars[wk])||0;
+  if(prog.stars>cur){DB.weekStars[wk]=prog.stars;_weekGain=prog.stars-cur;save()}
+}
+function weekLevelHtml(){
+  const today=todayKey(), wk=weekStart(today);
+  const def=weekLevelDef(wk);
+  const prog=weekProg(wk);
+  if(def.picked)weekSettle(prog);
+  const elapsed=Math.max(0,Math.min(6,Math.round((parseKey(today)-parseKey(wk))/86400000)));
+  const left=7-elapsed;
+  const md=function(k){return k.slice(5).replace('-','/')};
+  const cleared=prog.done===3;
+  const gain=_weekGain>0?('<span class="week-star-pop">⭐ +'+_weekGain+'</span>'):'';
+  _weekGain=0;
+  const ds=dayStreak(), ws=weekStreak();
+  const rowsHtml=prog.rows.map(function(r){
+    const t=WEEK_GOAL_TYPES[r.k]||{n:r.k};
+    const label=t.n+' '+r.target+' 天';
+    const pct=Math.round(r.got/r.target*100);
+    const c=r.done?'var(--gold)':'var(--muted)';
+    return '<div style="margin-top:10px">'
+      +'<div style="display:flex;align-items:center;gap:8px">'
+      +'<span style="width:14px;text-align:center;font-size:12px;line-height:1;color:'+c+'">'+(r.done?'✓':'○')+'</span>'
+      +'<span style="flex:1;min-width:0;font-size:13px;'+(r.done?'':'color:var(--muted)')+'">'+label+'</span>'
+      +'<span style="font-size:12px;color:'+c+';font-variant-numeric:tabular-nums">'+r.got+'/'+r.target+'</span>'
+      +'</div>'
+      +'<div style="height:4px;background:var(--panel);border-radius:2px;margin:5px 0 0 22px;overflow:hidden">'
+      +'<div style="height:100%;width:'+pct+'%;border-radius:2px;background:'+(r.done?'var(--gold)':'var(--border)')+'"></div>'
+      +'</div></div>';
+  }).join('');
+  // 未选满 3 项：显示候选，点哪项打哪项
+  const selKeys=weekPickRaw(wk);
+  const pickHtml=def.cands.map(function(g){
+    const k=g[0], on=selKeys.indexOf(k)>=0;
+    const label=(WEEK_GOAL_TYPES[k]||{n:k}).n+' '+g[1]+' 天';
+    const tier=WEEK_EASY_POOL.some(function(x){return x[0]===k})?'保底'
+      :(WEEK_MID_POOL.some(function(x){return x[0]===k})?'主力':'挑战');
+    return '<div onclick="weekTogglePick(\''+k+'\')" style="cursor:pointer;display:flex;align-items:center;gap:8px;'
+      +'margin-top:8px;padding:9px 11px;border-radius:10px;border:1px solid '+(on?'var(--gold)':'var(--border)')+';'
+      +'background:'+(on?'var(--hover)':'transparent')+';-webkit-tap-highlight-color:transparent">'
+      +'<span style="width:14px;text-align:center;font-size:12px;line-height:1;color:'+(on?'var(--gold)':'var(--muted)')+'">'+(on?'✓':'○')+'</span>'
+      +'<span style="flex:1;min-width:0;font-size:13px'+(on?';font-weight:600':'')+'">'+label+'</span>'
+      +'<span style="font-size:10px;color:var(--muted);white-space:nowrap">'+tier+'</span>'
+      +'</div>';
+  }).join('');
+  const wkStars=Number((DB.weekStars||{})[wk])||0;
+  const footHtml=def.picked
+    ?('<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:11px;color:var(--muted)">'
+      +'<span>'+(cleared?'<b style="color:var(--gold)">已通关</b>'
+        :(wkStars>0?('已到账 '+wkStars+'⭐，本周目标锁定'):'过一项 +1⭐，全过再 +2⭐'))+'</span>'
+      +((cleared||wkStars>0)?'':'<span onclick="weekResetPick()" style="cursor:pointer;border-bottom:1px dashed var(--border)">重选目标</span>')
+      +'</div>')
+    :('<div style="margin-top:10px;font-size:11px;color:var(--muted)">选 3 项开始打 · 已选 '+selKeys.length+'/3</div>');
+  return '<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:16px">'
+    +'<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px">'
+    +'<div style="font-size:14px;font-weight:600;min-width:0"><span data-dt="关">本周关卡</span>'
+    +'<span style="font-weight:500;color:var(--muted);font-size:12px"> · 第 '+def.no+' 关 '+def.name+'</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);white-space:nowrap">⭐ '+weekStarTotal()+gain+'</div>'
+    +'</div>'
+    +'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:4px">'
+    +'<span>'+md(wk)+' ~ '+md(shiftKey(wk,6))+'</span><span>·</span>'
+    +(left>1?('<span>还剩 '+left+' 天</span>'):'<span style="color:var(--gold)">今天最后一天</span>')
+    +'<span>·</span><span'+(ds===0?' style="color:var(--neg)"':'')+'>连续 '+ds+' 天</span>'
+    +(ws>0?('<span>·</span><span>连过 '+ws+' 周</span>'):'')
+    +(def.picked?('<span>·</span><span>本周三项</span>'):'')
+    +'</div>'
+    +(def.picked?rowsHtml:pickHtml)
+    +footHtml
+    +'</div>';
+}
 function renderGrow(){
   const el=document.getElementById('pageGrow');if(!el)return;
   const lv=growLevel();
@@ -7030,6 +7375,8 @@ function renderGrow(){
   const nextName=(lv<60)?('下一级：Lv.'+(lv+1)+' '+growLevelName(lv+1)):'已达最高级 Lv.60';
   const earnHtml=growProgressHtml(earn,lv);
   el.innerHTML='<div style="padding:16px 0">'
+    +weekLevelHtml()
+    +dayQuestHtml()
     +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
     +'<div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px">'
     +'<div style="font-size:14px;font-weight:600">今年打卡热力图</div>'
