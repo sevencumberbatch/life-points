@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -868,6 +868,11 @@
   /* 6) 每日事件卡：翻开时只动 transform/opacity，不触发重排 */
   .day-event-in{animation:dayEventIn .42s cubic-bezier(.2,.8,.3,1) both}
   @keyframes dayEventIn{0%{opacity:0;transform:translateY(8px) scale(.98)}100%{opacity:1;transform:none}}
+  /* 7) 像素小人：轻微呼吸（只动 transform，不触发布局）；低调模式下去彩；系统开了「减少动态」就不呼吸 */
+  .grow-figure .fig-breathe{animation:figBreath 3.6s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 100%}
+  @keyframes figBreath{0%,100%{transform:scaleY(1)}50%{transform:scaleY(1.015)}}
+  html[data-discreet="1"] .grow-figure{filter:grayscale(1)}
+  @media(prefers-reduced-motion:reduce){.grow-figure .fig-breathe{animation:none}}
   /* 只给读屏软件看的播报区 */
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
@@ -5554,6 +5559,28 @@ function delSignin(id){
    和签到一样不参与 ×2 翻倍，也不进日积月累之外的额外加成。 */
 var MISC_PTS=1;
 var MISC_FULL_FREE=5;   // 每天前 5 件全额；第 6 件起走普通渠道（受 50G 软上限，超出的部分五折）
+// 未完成的杂事不随日期清零：进入新的一天时，把过去没做完的项搬到今天，历史里只留做完的。
+// 每台设备同一天只跑一次（_miscMig 记日期），不会反复搬。
+function migrateOpenMisc(){
+  const today=todayKey();
+  if(DB._miscMig===today)return;
+  DB._miscMig=today;
+  const keys=Object.keys(DB.days).filter(k=>k<today&&DB.days[k]&&Array.isArray(DB.days[k].misc));
+  let moved=false;
+  keys.forEach(function(k){
+    const d=DB.days[k];
+    const open=d.misc.filter(m=>!m.done);
+    if(!open.length)return;
+    const t=getDay(today);
+    if(!Array.isArray(t.misc))t.misc=[];
+    open.forEach(function(m){
+      if(!t.misc.some(x=>x.id===m.id)){m.ts=Date.now();t.misc.push(m)}
+    });
+    d.misc=d.misc.filter(m=>m.done);
+    moved=true;
+  });
+  if(moved){touchDay(today);save()}
+}
 function miscOf(k){const d=getDay(k);if(!Array.isArray(d.misc))d.misc=[];return d.misc}
 function miscDoneCount(k){return miscOf(k).filter(m=>m.done).length}
 function miscDonePts(k){return miscDoneCount(k)*MISC_PTS}
@@ -5575,6 +5602,7 @@ function delMisc(id){
   touchDay(curDate);save();render();
 }
 function renderMisc(){
+  migrateOpenMisc();
   const box=document.getElementById('miscList');if(!box)return;
   const list=miscOf(curDate);
   const v=s=>escapeHtml(s==null?'':String(s));
@@ -6620,81 +6648,140 @@ function growBars(today){
     blueLv:bi.lv, blueBase:bi.base, blueTarget:bi.target
   };
 }
-// 等级：按「累计获得积分」增长（取实际赚到的积分，不含兑换消耗）
-const GROW_LV_THRESHOLDS=[0,50,124,221,342,487,656,848,1064,1304,1568,1855,2166,2501,2859,3241,3647,4077,4530,5007,5508,6033,6581,7153,7749,8368,9011,9678,10369,11083,11821,12583,13369,14178,15011,15868,16749,17653,18581,19533,20508,21507,22530,23577,24647,25741,26859,28001,29166,30355,31568,32804,34064,35348,36656,37987,39342,40721,42124,43550,45000];
+// 等级与积分完全解耦：只看星星（周常 + 每日挑战），积分只负责余额与兑换。
+// 等长：每级固定 GROW_LV_STAR 颗星，前后期一模一样。
+const GROW_LV_STAR=5;
+const GROW_MAX_LV=120;
+const GROW_LV_THRESHOLDS=(function(){const a=[];for(let i=0;i<=GROW_MAX_LV;i++)a.push(i*GROW_LV_STAR);return a;})();
+// 等级只看"当天获得"，不看扣分：扣分已经扣余额，不再把等级拖回 0。
+// 每天拿到多少（受每日上限）就累计多少，净额为负的日子也保留当天的加分。
 function growEarnTotal(){
   try{
     let sum=0;
     Object.keys(DB.days).forEach(function(k){
       if(isBlankDay(k))return;
-      sum+=dayContribution(k);
+      let e=dayCapPts(k);                        // 当天打卡得分（已受每日上限）
+      e+=dayWeeklySum(k);                        // 周常
+      if(isSunday(k)){const wp=weightDeltaPts(k);if(wp&&wp.pts>0)e+=wp.pts}  // 体重奖励只取正向
+      e+=milestonePtsOn(k);                      // 里程碑
+      e+=wheelDirectPts(k);                      // 转盘
+      if(e>0)sum+=e;
     });
     return Math.round(sum*10)/10;
   }catch(e){ return 0; }
 }
 function growLevel(){
-  const earn=growEarnTotal();
+  const star=weekStarTotal();
   let lv=0;
   for(let i=0;i<GROW_LV_THRESHOLDS.length;i++){
-    if(earn>=GROW_LV_THRESHOLDS[i])lv=i;
+    if(star>=GROW_LV_THRESHOLDS[i])lv=i;
   }
   return lv;
 }
-function growProgressHtml(earn,lv){
+function growProgressHtml(star,lv){
   const next=lv+1;
-  if(next>=GROW_LV_THRESHOLDS.length){ return '<div style="margin-top:8px;font-size:12px;color:var(--muted)">累计获得 '+earn+'G · 已达最高级 🏆</div>'; }
+  if(next>=GROW_LV_THRESHOLDS.length){ return '<div style="margin-top:8px;font-size:12px;color:var(--muted)">累计 ⭐'+star+' · 已达最高级 🏆</div>'; }
   const cur=GROW_LV_THRESHOLDS[lv], target=GROW_LV_THRESHOLDS[next];
-  const remain=Math.max(0,target-earn);
-  const pct=Math.min(100, Math.round((earn-cur)/(target-cur)*100));
+  const remain=Math.max(0,target-star);
+  const pct=Math.min(100, Math.round((star-cur)/(target-cur)*100));
   return '<div style="margin-top:8px">'
-    +'<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px"><span>累计获得 '+earn+'G</span><span>下一级 '+target+'G（还差 '+remain+'G）</span></div>'
+    +'<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:4px"><span>累计 ⭐'+star+'</span><span>下一级需 '+target+'⭐（还差 '+remain+'⭐）</span></div>'
     +'<div style="height:6px;background:var(--panel);border-radius:3px;overflow:hidden"><div style="height:100%;background:#ffb84d;width:'+pct+'%;border-radius:3px"></div></div>'
     +'</div>';
 }
 // 60 级按 6 段给称号（每 10 级一段）
-const GROW_LV_TITLES=['新手起步','渐入佳境','稳步提升','自律达人','坚持不懈','满级大神'];
-function growLevelName(lv){const seg=Math.min(5,Math.floor(lv/10));return GROW_LV_TITLES[seg];}
-// 表情：随等级从😴到😄到😎（0级最蔫，6级最精神）
-const GROW_FACES=['😴','😌','🙂','😊','😄','😁','🤩'];
-function growFace(lv){const seg=Math.min(6,Math.floor(lv/9));return GROW_FACES[seg];}
-// 小人：像素身体 + 真实比例成长（等级越高越挺拔、肩越宽、颜色越暖）+ 表情 + 红蓝双条
-function growFigureSvg(lv,red,blue,redTotal,blueTotal,redBase,redTarget,blueBase,blueTarget){
+// 商鞅生涯二十四段：每 5 级一段，按《史记·商君列传》的时间顺序
+const GROW_LV_TITLES=['卫国公孙','少好刑名','魏相门下','公叔荐才','魏王不用','西入函谷','初见帝道','再见王道','三见霸道','四见强国','廷辩甘龙','徙木立信','定变法令','刑上太子','升大良造','迁都咸阳','平准度量','行之十年','河西之战','商君裂土','赵良劝退','孝公崩','走商邑','车裂法存'];
+const GROW_LV_FACTS=[
+  '卫国公族之后，名鞅，姓公孙氏',
+  '少好刑名之学，师法李悝，事魏相公叔痤',
+  '为中庶子，公叔痤知其贤，未及进用',
+  '痤病，荐鞅于魏惠王「举国而听之」，王默然',
+  '王既不用，亦不杀；鞅遂西入秦',
+  '闻秦孝公求贤令，由魏入秦，因景监求见',
+  '说以帝道，孝公时时睡，弗听',
+  '说以王道，孝公善之而未中',
+  '说以霸道，孝公意欲用之',
+  '说以强国之术，语数日不厌，遂见用',
+  '与甘龙、杜挚廷辩，力主「不法古」，孝公从之',
+  '栎阳南门徙木，予金五十，秦人始信法必行',
+  '令民为什伍，告奸者赏，军功授爵，秦人不敢私斗',
+  '太子犯法，刑其傅公子虔、黥其师公孙贾，贵戚敛手',
+  '以战功升大良造，秦之爵位自此分明',
+  '营咸阳、迁都、行县制，政令直达乡里',
+  '颁标准方升，平斗桶权衡丈尺，商旅同器',
+  '行之十年，秦民大说，道不拾遗，山无盗贼',
+  '计擒魏公子卬，大破魏军，收复河西',
+  '封商於十五邑，号商君，秦人歌其法',
+  '赵良劝其归隐「危若朝露」，鞅弗听',
+  '孝公卒，太子立，公子虔告商君欲反',
+  '魏人不纳，归商邑发兵，战于郑黾池，兵败被杀',
+  '尸车裂于彤；秦法不废，终并天下'
+];
+function growLevelName(lv){const seg=Math.min(23,Math.floor(lv/5));return GROW_LV_TITLES[seg];}
+// 称号前不挂 emoji：商鞅是严峻的改革者，笑脸符号会破坏气质
+function growFace(lv){return '';}
+// 商鞅方升：战国铜量器（统一度量衡的实物）。等级越高越大越亮，
+// 颜色从灰陶 → 青铜生绿锈 → 错金；正面刻度随等级增加，45 级后加金饰
+// 形象图暂缺：先不渲染任何图形，只显示等级 / 称号 / 史实 / 进度。
+// 图片到位后把 GROW_FIGURE_IMG 换成 stage1..stageN 的 dataURL 数组，按等级取图即可。
+const GROW_FIGURE_IMG=null;
+function growFigureSvg(lv,red,blue,redTotal,blueTotal,redBase,redTarget,blueBase,blueTarget,mood){
+  if(!GROW_FIGURE_IMG)return '';
   // 60 级连续渐变：t∈[0,1]，lv=0..60
-  const t=Math.max(0,Math.min(1,lv/60));
-  // 颜色连续插值：冷灰(156,164,178) → 暖金(255,184,77)，中途经过蓝绿
+  const t=Math.max(0,Math.min(1,lv/GROW_MAX_LV));
   const c1=[156,164,178], c2=[79,163,168], c3=[255,184,77];
   let c;
   if(t<0.5){const k=t/0.5;c=[Math.round(c1[0]+(c2[0]-c1[0])*k),Math.round(c1[1]+(c2[1]-c1[1])*k),Math.round(c1[2]+(c2[2]-c1[2])*k)];}
   else{const k=(t-0.5)/0.5;c=[Math.round(c2[0]+(c3[0]-c2[0])*k),Math.round(c2[1]+(c3[1]-c2[1])*k),Math.round(c2[2]+(c3[2]-c2[2])*k)];}
   const color='rgb('+c[0]+','+c[1]+','+c[2]+')';
-  const glow=t>=0.9?'<circle cx="60" cy="44" r="30" fill="'+color+'" opacity="0.18"/>':(t>=0.5?'<circle cx="60" cy="44" r="26" fill="'+color+'" opacity="0.10"/>':'');
-  const slouch=Math.round((1-t)*12);
-  const shoulder=Math.round(14+t*22);
-  const armW=3+Math.round(t*4);
-  const legW=3+Math.round(t*4);
-  const headY=22+slouch;
-  const bodyTop=34+slouch;
-  const face=growFace(lv);
-  // 红蓝双条：画在小人脚下
-  // 红蓝条填充：本级段内进度（累计-起点)/(目标-起点)，到顶=100%
+  const mix=function(k,to){
+    return 'rgb('+Math.round(c[0]+(to[0]-c[0])*k)+','+Math.round(c[1]+(to[1]-c[1])*k)+','+Math.round(c[2]+(to[2]-c[2])*k)+')';
+  };
+  const light=mix(0.42,[255,255,255]), dark=mix(0.58,[18,16,20]), mid=mix(0.1,[255,255,255]);
+  const cx=60, cy=58;
+  // 正面宽高 + 右上透视深度：随等级整体放大
+  const W=26+t*36, H=20+t*28, D=9+t*7;
+  const x0=cx-W/2, y0=cy-H/2, fx=x0+W;
+  const shadow='<ellipse cx="'+(cx+3).toFixed(1)+'" cy="'+(y0+H+7).toFixed(1)+'" rx="'+(W*0.56).toFixed(1)+'" ry="5" fill="rgba(0,0,0,.13)"/>';
+  const topFace='<path d="M'+x0.toFixed(1)+' '+y0.toFixed(1)+' L'+(x0+D*0.75).toFixed(1)+' '+(y0-D).toFixed(1)+' L'+(x0+W+D*0.75).toFixed(1)+' '+(y0-D).toFixed(1)+' L'+fx.toFixed(1)+' '+y0.toFixed(1)+' Z" fill="'+mid+'"/>';
+  // 器口：顶面挖一块深色内壁，让它看起来是"量器"而不是实心块
+  const mouth='<path d="M'+(x0+W*0.09).toFixed(1)+' '+(y0-D*0.16).toFixed(1)+' L'+(x0+D*0.75+W*0.09).toFixed(1)+' '+(y0-D*0.82).toFixed(1)+' L'+(x0+W+D*0.75-W*0.09).toFixed(1)+' '+(y0-D*0.82).toFixed(1)+' L'+(x0+W-W*0.09).toFixed(1)+' '+(y0-D*0.16).toFixed(1)+' Z" fill="'+dark+'" opacity=".5"/>';
+  const sideFace='<path d="M'+fx.toFixed(1)+' '+y0.toFixed(1)+' L'+(fx+D*0.75).toFixed(1)+' '+(y0-D).toFixed(1)+' L'+(fx+D*0.75).toFixed(1)+' '+(y0-D+H).toFixed(1)+' L'+fx.toFixed(1)+' '+(y0+H).toFixed(1)+' Z" fill="'+dark+'"/>';
+  const frontFace='<rect x="'+x0.toFixed(1)+'" y="'+y0.toFixed(1)+'" width="'+W.toFixed(1)+'" height="'+H.toFixed(1)+'" fill="'+color+'"/>';
+  // 刻度：2 条起，最多 6 条
+  let ticks='';
+  const n=2+Math.round(t*4);
+  for(let i=1;i<=n;i++){
+    const ty=y0+H*i/(n+1);
+    ticks+='<line x1="'+(x0+W*0.14).toFixed(1)+'" y1="'+ty.toFixed(1)+'" x2="'+(x0+W*0.86).toFixed(1)+'" y2="'+ty.toFixed(1)+'" stroke="'+dark+'" stroke-width="1.2" opacity=".42"/>';
+  }
+  // 右侧短柄
+  const handle='<rect x="'+(fx+D*0.75).toFixed(1)+'" y="'+(y0-D+H*0.42).toFixed(1)+'" width="'+(9+t*7).toFixed(1)+'" height="'+(4+t*2.5).toFixed(1)+'" rx="1.2" fill="'+mid+'"/>';
+  // 45 级以后器身加一点错金
+  const gold=t>=0.75?('<circle cx="'+(x0+W*0.78).toFixed(1)+'" cy="'+(y0+H*0.22).toFixed(1)+'" r="'+(2.2+t*1.4).toFixed(1)+'" fill="'+light+'" opacity=".85"/>'):'';
+  // 今天完成得好，器身外多一层微弱边框光
+  const aura=(mood===2)?('<rect x="'+(x0-4).toFixed(1)+'" y="'+(y0-4).toFixed(1)+'" width="'+(W+8).toFixed(1)+'" height="'+(H+8).toFixed(1)+'" rx="4" fill="none" stroke="'+light+'" stroke-width="1.6" opacity=".3"/>'):'';
+  // 红蓝双条：画在方升脚下
   const redPct=Math.round((redTotal-redBase)/(redTarget-redBase||1)*100);
   const bluePct=Math.round((blueTotal-blueBase)/(blueTarget-blueBase||1)*100);
-  const bars='<rect x="30" y="112" width="60" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
-    +'<rect x="30" y="112" width="'+(60*redPct/100)+'" height="5" rx="2.5" fill="#ef5350"/>'
-    +'<rect x="30" y="120" width="60" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
-    +'<rect x="30" y="120" width="'+(60*bluePct/100)+'" height="5" rx="2.5" fill="#42a5f5"/>';
-  return '<svg viewBox="0 0 120 132" width="120" height="132" aria-hidden="true">'
-    +glow
-    +'<g>'
-    +'<circle cx="60" cy="'+headY+'" r="9" fill="'+color+'"/>'
-    +'<rect x="'+(60-shoulder/2)+'" y="'+bodyTop+'" width="'+shoulder+'" height="30" rx="4" fill="'+color+'"/>'
-    +'<rect x="'+(60-shoulder/2-armW)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+color+'"/>'
-    +'<rect x="'+(60+shoulder/2)+'" y="'+(bodyTop+2)+'" width="'+armW+'" height="24" rx="2" fill="'+color+'"/>'
-    +'<rect x="'+(60-legW-2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+color+'"/>'
-    +'<rect x="'+(60+2)+'" y="'+(bodyTop+30)+'" width="'+legW+'" height="26" rx="2" fill="'+color+'"/>'
-    +'</g>'
+  const bars='<rect x="38" y="112" width="44" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
+    +'<rect x="38" y="112" width="'+(44*redPct/100)+'" height="5" rx="2.5" fill="#ef5350"/>'
+    +'<rect x="38" y="120" width="44" height="5" rx="2.5" fill="rgba(0,0,0,.12)"/>'
+    +'<rect x="38" y="120" width="'+(44*bluePct/100)+'" height="5" rx="2.5" fill="#42a5f5"/>';
+  return '<svg class="grow-figure" viewBox="0 0 120 132" width="120" height="132" aria-hidden="true">'
+    +'<g class="fig-breathe">'+shadow+aura+topFace+mouth+sideFace+frontFace+ticks+handle+gold+'</g>'
     +bars
     +'</svg>';
+}
+// 今天的状态 → 表情：完全没记录是困，有 1~2 项是普通，3 项以上是开心
+function todayMood(){
+  const d=getDay(todayKey()), t=d.t||{};
+  let n=0;
+  if(((d.c&&d.c.steps)||0)>=3000)n++;
+  ['water','exercise15','exercise30','earlySleep','earlyRise','noTakeout','shower'].forEach(function(k){if(t[k])n++});
+  if((d.misc||[]).some(function(m){return m&&m.done}))n++;
+  return n===0?0:(n<=2?1:2);
 }
 // 小人表情文字（悬浮球用）
 function growFaceText(lv){return growFace(lv)}
@@ -7371,9 +7458,9 @@ function renderGrow(){
   const today=getDay(curDate);
   const b=growBars(today);
   const todaySteps=(today.c&&today.c.steps||0);
-  const earn=growEarnTotal();
-  const nextName=(lv<60)?('下一级：Lv.'+(lv+1)+' '+growLevelName(lv+1)):'已达最高级 Lv.60';
-  const earnHtml=growProgressHtml(earn,lv);
+  const star=weekStarTotal();
+  const nextName=(lv<GROW_MAX_LV)?('下一级：Lv.'+(lv+1)+' '+growLevelName(lv+1)):('已达最高级 Lv.'+GROW_MAX_LV);
+  const earnHtml=growProgressHtml(star,lv);
   el.innerHTML='<div style="padding:16px 0">'
     +weekLevelHtml()
     +dayQuestHtml()
@@ -7387,12 +7474,12 @@ function renderGrow(){
     +'<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-top:16px">'
     +'<div style="flex:1;min-width:220px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;text-align:center">'
     +'<div style="font-size:13px;color:var(--muted);margin-bottom:8px">等级 '+lv+' · '+lvName+'</div>'
-    +growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget)
+    +growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget,todayMood())
     +'<div style="font-size:15px;font-weight:600;margin-top:8px">'+growFace(lv)+' '+lvName+'</div>'
     +'<div style="font-size:12px;color:var(--muted);margin-top:4px">'+nextName+'</div>'
+    +'<div style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;opacity:.85">'+GROW_LV_FACTS[Math.min(23,Math.floor(lv/5))]+'</div>'
     +earnHtml
     +growBarsHtml()
-    +'<div style="margin-top:12px;font-size:12px;color:var(--muted)">皮肤：像素小人</div>'
     +'</div>'
     +'<div style="flex:2;min-width:260px;display:flex;flex-direction:column;gap:16px">'
     +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
@@ -7436,7 +7523,7 @@ function _renderGrowFloatCard(card){
   const today=getDay(curDate);
   const b=growBars(today);
   card.innerHTML='<div style="font-size:14px;font-weight:600;margin-bottom:10px">'+growFace(lv)+' '+lvName+' · Lv.'+lv+'</div>'
-    +'<div style="text-align:center;margin-bottom:10px">'+growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget)+'</div>'
+    +'<div style="text-align:center;margin-bottom:10px">'+growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget,todayMood())+'</div>'
     +growBarsHtml()
     +'<button onclick="switchPage(\'grow\')" style="margin-top:12px;width:100%;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--secondary);color:var(--secondary-foreground);font-size:13px;cursor:pointer">查看完整养成 ↗</button>';
 }
