@@ -5594,7 +5594,17 @@ function addMisc(){
 }
 function toggleMisc(id){
   const it=miscOf(curDate).find(m=>m.id===id);if(!it)return;
-  it.done=!it.done;it.ts=Date.now();touchDay(curDate);save();render();
+  it.done=!it.done;it.ts=Date.now();touchDay(curDate);
+  // 杂事是一次性任务：勾完就归档，只保留在完成的那一天。
+  // 其他日期里同 id 的副本（含云端合并回来的旧副本）一并清掉，否则第二天会重复出现、还可能重复计分。
+  if(it.done){
+    Object.keys(DB.days).forEach(function(k){
+      if(k===curDate)return;
+      const d=DB.days[k];
+      if(d&&Array.isArray(d.misc))d.misc=d.misc.filter(function(m){return m.id!==id});
+    });
+  }
+  save();render();
 }
 function delMisc(id){
   tombAdd(id);  // 删除传播：否则并集合并会把云端旧副本拉回来
