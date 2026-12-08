@@ -6659,9 +6659,9 @@ function growBars(today){
   };
 }
 // 等级与积分完全解耦：只看星星（周常 + 每日挑战），积分只负责余额与兑换。
-// 等长：每级固定 GROW_LV_STAR 颗星，前后期一模一样。
-const GROW_LV_STAR=5;
-const GROW_MAX_LV=120;
+// 等长：每级固定 GROW_LV_STAR 颗星。240 级 × 25 星 = 6000 星，按每周 8 星算约 14 年走完。
+const GROW_LV_STAR=25;
+const GROW_MAX_LV=240;
 const GROW_LV_THRESHOLDS=(function(){const a=[];for(let i=0;i<=GROW_MAX_LV;i++)a.push(i*GROW_LV_STAR);return a;})();
 // 等级只看"当天获得"，不看扣分：扣分已经扣余额，不再把等级拖回 0。
 // 每天拿到多少（受每日上限）就累计多少，净额为负的日子也保留当天的加分。
@@ -6728,7 +6728,38 @@ const GROW_LV_FACTS=[
   '魏人不纳，归商邑发兵，战于郑黾池，兵败被杀',
   '尸车裂于彤；秦法不废，终并天下'
 ];
-function growLevelName(lv){const seg=Math.min(23,Math.floor(lv/5));return GROW_LV_TITLES[seg];}
+// 每段一句第一人称台词：让"他"有声音，而不是一块只显示称号的牌子
+const GROW_LV_LINES=[
+  '公孙氏之后，当以法立身。',
+  '刑名之学，可正天下。',
+  '相国知我，然魏不能用我。',
+  '王若不用鞅，必杀之，勿使出境。',
+  '魏既弃我，我去矣。',
+  '秦公求贤，鞅当往矣。',
+  '帝道远，恐非今日所急。',
+  '王道缓，秦不能待。',
+  '霸道可强兵，君其试之。',
+  '强国之术，可令秦霸诸侯。',
+  '治世不一道，便国不法古。',
+  '法之不行，自上犯之。',
+  '令行禁止，秦自此强。',
+  '太子，君嗣也，不可施刑；刑其傅。',
+  '战功既立，爵位自明。',
+  '咸阳据形胜，可制诸侯。',
+  '斗桶权衡，天下同器。',
+  '道不拾遗，山无盗贼，秦民大说。',
+  '魏人欺我久矣，今日当偿。',
+  '商於十五邑，鞅之封也。',
+  '赵良劝我归，我不能归。',
+  '君既崩，鞅将安归？',
+  '魏不纳我，唯商邑可守。',
+  '鞅虽死，法不可废。'
+];
+// ===== 段位结构：想改内容只动上面三个数组（TITLES / FACTS / LINES），下面自动跟着走 =====
+// 每段占多少级；240 级 ÷ 10 = 24 段。改段数时三个数组长度保持一致即可
+const GROW_SEG_LV=10;
+function growSeg(lv){return Math.min(GROW_LV_TITLES.length-1,Math.floor(lv/GROW_SEG_LV));}
+function growLevelName(lv){return GROW_LV_TITLES[growSeg(lv)];}
 // 称号前不挂 emoji：商鞅是严峻的改革者，笑脸符号会破坏气质
 function growFace(lv){return '';}
 // 商鞅方升：战国铜量器（统一度量衡的实物）。等级越高越大越亮，
@@ -7469,9 +7500,14 @@ function renderGrow(){
   const b=growBars(today);
   const todaySteps=(today.c&&today.c.steps||0);
   const star=weekStarTotal();
+  const seg=growSeg(lv);
   const nextName=(lv<GROW_MAX_LV)?('下一级：Lv.'+(lv+1)+' '+growLevelName(lv+1)):('已达最高级 Lv.'+GROW_MAX_LV);
   const earnHtml=growProgressHtml(star,lv);
   el.innerHTML='<div style="padding:16px 0">'
+    +'<div style="display:flex;align-items:baseline;justify-content:space-between;margin:0 2px 8px">'
+    +'<div style="font-size:13px;font-weight:600;letter-spacing:.5px">你的这一周</div>'
+    +'<div style="font-size:11px;color:var(--muted)">打卡、挑战由你完成</div>'
+    +'</div>'
     +weekLevelHtml()
     +dayQuestHtml()
     +'<div style="background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px">'
@@ -7483,11 +7519,12 @@ function renderGrow(){
     +'</div>'
     +'<div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-top:16px">'
     +'<div style="flex:1;min-width:220px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:20px;text-align:center">'
-    +'<div style="font-size:13px;color:var(--muted);margin-bottom:8px">等级 '+lv+' · '+lvName+'</div>'
+    +'<div style="font-size:13px;color:var(--muted);margin-bottom:8px">商鞅 · 第 '+(seg+1)+' 段 · Lv.'+lv+'</div>'
     +growFigureSvg(lv,b.redEarn,b.blueEarn,b.redTotal,b.blueTotal,b.redBase,b.redTarget,b.blueBase,b.blueTarget,todayMood())
     +'<div style="font-size:15px;font-weight:600;margin-top:8px">'+growFace(lv)+' '+lvName+'</div>'
     +'<div style="font-size:12px;color:var(--muted);margin-top:4px">'+nextName+'</div>'
-    +'<div style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;opacity:.85">'+GROW_LV_FACTS[Math.min(23,Math.floor(lv/5))]+'</div>'
+    +'<div style="font-size:13px;color:var(--text);margin-top:8px;line-height:1.7;opacity:.92">「'+GROW_LV_LINES[seg]+'」</div>'
+    +'<div style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;opacity:.85">'+(GROW_LV_FACTS[seg]||'')+'</div>'
     +earnHtml
     +growBarsHtml()
     +'</div>'
