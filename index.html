@@ -1652,7 +1652,7 @@ async function scheduleBackup(){if(_backing)return;_backing=true;try{
   await idbSet('snapshot',DB);
   localStorage.setItem('lpLastBackup',new Date().toISOString());
   if(_dirHandle){const d=new Date();const fn='backup-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'.json';const fh=await _dirHandle.getFileHandle(fn,{create:true});const w=await fh.createWritable();await w.write(JSON.stringify(DB,null,2));await w.close();await cleanOldBackups()}
-}catch(e){}finally{_backing=false;renderBackup()}}
+}catch(e){window.__lastBackupErr=(e&&e.message)||String(e)}finally{_backing=false;renderBackup()}}
 async function connectBackupDir(){if(!window.showDirectoryPicker){alert('当前浏览器不支持文件备份目录（需 Chrome/Edge 87+）');return}try{
   const h=await showDirectoryPicker({mode:'readwrite'});_dirHandle=h;await idbSet('dirHandle',h);await scheduleBackup();
   alert('已连接备份目录：'+h.name+'\n之后每次改动自动创建带时间的备份文件（如 backup-2026-08-04-1711.json）\n同一天多次修改会保留多个版本，历史备份保留30天');
@@ -1728,7 +1728,19 @@ async function restoreFromIDB(){
   restoreApply(snap,'已从浏览器恢复');
 }
 function restoreFromCloudHistory(){if(!DB._history||!DB._history.length){alert('云端历史版本为空');return}var list=DB._history.map(function(h,i){var d=new Date(h.ts||0);var days=Object.keys((h.data||{}).days||{}).length;return(i+1)+'. '+d.toLocaleString('zh-CN')+' ('+days+'天数据)'}).join('\n');var choice=prompt('选择要恢复的云端历史版本（输入序号）：\n\n'+list);if(!choice)return;var idx=parseInt(choice)-1;if(isNaN(idx)||idx<0||idx>=DB._history.length){alert('选择无效');return}var snap=DB._history[idx];var dStr=new Date(snap.ts||0).toLocaleString('zh-CN');if(!confirm('确认恢复到 '+dStr+' 的版本？\n当前数据将被覆盖'))return;restoreApply(snap.data,'已恢复到 '+dStr)}
-async function loadDirHandle(){const h=await idbGet('dirHandle');if(h){try{await h.requestPermission({mode:'readwrite'});_dirHandle=h}catch(e){}}}
+async function loadDirHandle(){const h=await idbGet('dirHandle');if(!h)return;try{const p=await h.requestPermission({mode:'readwrite'});if(p==='granted')_dirHandle=h;else window.__pendingDir=h}catch(e){window.__pendingDir=h}}
+// 目录权限必须在「用户手势」里申请；页面自动加载时浏览器会直接拒绝（SecurityError），
+// 结果就是目录看着还连着、文件却再也不写（8月之后只剩零星几天即此因）。
+// 这里在用户第一次点按屏幕时静默补一次授权，成功后立刻补写一份，之后恢复正常自动备份。
+document.addEventListener('pointerdown',async function __dirRegrant(){
+  document.removeEventListener('pointerdown',__dirRegrant,true);
+  try{
+    const h=window.__pendingDir||await idbGet('dirHandle');
+    if(!h||_dirHandle)return;
+    const p=await h.requestPermission({mode:'readwrite'});
+    if(p==='granted'){_dirHandle=h;window.__pendingDir=null;await scheduleBackup()}
+  }catch(e){}
+},true);
 function lastBackupTime(){return localStorage.getItem('lpLastBackup')}
 function needsExportReminder(){const t=localStorage.getItem(BAK_LEXPORT)||lastBackupTime();if(!t)return false;return(Date.now()-new Date(t).getTime())/86400000>7}
 function renderBackup(){const el=document.getElementById('backupBar');if(!el)return;const lb=lastBackupTime();const lbStr=lb?new Date(lb).toLocaleString('zh-CN'):'从未';const dir=_dirHandle?_dirHandle.name:null;
@@ -1744,6 +1756,15 @@ function renderBackup(){const el=document.getElementById('backupBar');if(!el)ret
     h+='</span>';
   }else{
     h+='<span>☁️ 云同步：<b style="color:var(--muted)">未配置</b></span>';
+  }
+  // 目录备份状态：目录"看着连着"但文件不写是最难自查的故障，这里把三种状态和最近一次错误都摊开
+  {
+    let ds;
+    if(_dirHandle)ds='📁 目录备份：<b style="color:var(--skill)">'+_dirHandle.name+'</b> · 上次 '+lbStr;
+    else if(window.__pendingDir)ds='📁 目录备份：<b style="color:var(--neg)">待授权</b> · 点一下屏幕即可恢复（浏览器要求用户手势）';
+    else ds='📁 目录备份：<b style="color:var(--muted)">未连接</b>';
+    if(window.__lastBackupErr)ds+=' · <b style="color:var(--neg)">失败：'+window.__lastBackupErr+'</b>';
+    h+='<span>'+ds+'</span>';
   }
   // 手机端只显示上面这一行状态 + 「管理」按钮；其余内容收进 .ds-more，点开才展开（桌面端 .ds-toggle 隐藏、.ds-more 始终显示）
   h+='<button class="ds-toggle" id="dataMoreBtn" onclick="toggleDataMore()">'+(_dsMoreOpen?'收起 ‹':'管理 ›')+'</button>';
