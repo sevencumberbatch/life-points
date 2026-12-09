@@ -1652,10 +1652,11 @@ async function scheduleBackup(){if(_backing)return;_backing=true;try{
   await idbSet('snapshot',DB);
   localStorage.setItem('lpLastBackup',new Date().toISOString());
   if(_dirHandle){const d=new Date();const fn='backup-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'.json';const fh=await _dirHandle.getFileHandle(fn,{create:true});const w=await fh.createWritable();await w.write(JSON.stringify(DB,null,2));await w.close();await cleanOldBackups()}
+  window.__lastBackupErr='';   // 写成功就清掉上次的失败标记，否则状态行会一直亮红
 }catch(e){window.__lastBackupErr=(e&&e.message)||String(e)}finally{_backing=false;renderBackup()}}
 async function connectBackupDir(){if(!window.showDirectoryPicker){alert('当前浏览器不支持文件备份目录（需 Chrome/Edge 87+）');return}try{
   const h=await showDirectoryPicker({mode:'readwrite'});_dirHandle=h;await idbSet('dirHandle',h);await scheduleBackup();
-  alert('已连接备份目录：'+h.name+'\n之后每次改动自动创建带时间的备份文件（如 backup-2026-08-04-1711.json）\n同一天多次修改会保留多个版本，历史备份保留30天');
+  alert('已连接备份目录：'+h.name+'\n之后每次改动自动创建带时间的备份文件（如 backup-2026-08-04-1711.json）\n30 天内全留，之后每天留最新一份，最长保留 2 年');
 }catch(e){if(e.name!=='AbortError')alert('连接失败：'+e.message)}}
 // 备份保留策略：30 天内全留（可回滚到任意一次改动）；30 天以上每天只留最新一份；超过 2 年才删。
 // 这样长期跑也不会一天几十个文件把手机撑爆，同时早年仍留得住。
@@ -1779,10 +1780,16 @@ function renderBackup(){const el=document.getElementById('backupBar');if(!el)ret
       h+=_same?' · <b style="color:var(--skill)">改动已上传</b>':' · <b style="color:var(--neg)">有改动待上传</b>'}
     // 本地备份提醒：手机简版只有这一行，所以并进云同步状态末尾
     try{
-      const lb2=lastBackupTime();
-      if(_dirHandle)h+=' · 📁 '+(lb2?_sbAgo(Date.now()-lb2):'待写入');
-      else if(window.__pendingDir)h+=' · 📁 <b style="color:var(--neg)">备份待授权</b>';
-      else h+=' · 📁 <span style="color:var(--muted)">未连备份</span>';
+      // lastBackupTime() 返回 ISO 字符串，直接参与减法会得到 NaN（曾显示「NaN 天前」），必须先 Date.parse
+      const lbRaw=lastBackupTime();
+      const lbMs=lbRaw?Date.parse(lbRaw):0;
+      if(_dirHandle){
+        // 句柄在 ≠ 写得进去：权限被系统收回时写入会失败，这里必须如实显示，不能假装已连好
+        if(window.__lastBackupErr)h+=' · 📁 已连接 · <b style="color:var(--neg)">写入失败</b>';
+        else h+=' · 📁 已连接'+(lbMs>0?(' · '+_sbAgo(Date.now()-lbMs)):' · 待写入');
+      }
+      else if(window.__pendingDir)h+=' · 📁 <b style="color:var(--neg)">待授权</b>';
+      else h+=' · 📁 <b style="color:var(--muted)">未连接</b>';
     }catch(e){}
     h+='</span>';
   }else{
@@ -1820,7 +1827,7 @@ function renderBackup(){const el=document.getElementById('backupBar');if(!el)ret
     h+='<br><span>🔓 访问密码：<b style="color:var(--neg)">未设置</b>（点下方按钮设置，防止他人打开看到你的记录）</span>';
     h+='<span style="display:flex;gap:6px;flex-wrap:wrap"><button onclick="changeAccessPass()">设置访问密码</button></span>';
   }
-  h+='<br><span>💾 备份：';if(dir){h+='已连接 <b>'+dir+'</b> · 每次改动留存版本（保留30天） · '}else{h+='<b>浏览器内自动备份</b>（建议连接文件夹加强） · '}h+='上次 '+lbStr;if(needsExportReminder())h+=' · <b style="color:var(--neg)">超7天未导出，建议备份</b>';
+  h+='<br><span>💾 备份：';if(dir){h+='文件夹 <b style="color:var(--skill)">已连接</b> · <b>'+dir+'</b> · 每次改动留一份（30天内全留，之后每天一份，最长2年） · '}else{h+='文件夹 <b style="color:var(--neg)">未连接</b> · 仅<b>浏览器内自动备份</b>（建议连接文件夹加强） · '}h+='上次 '+lbStr;if(needsExportReminder())h+=' · <b style="color:var(--neg)">超7天未导出，建议备份</b>';
   h+='</span><span style="display:flex;gap:6px;flex-wrap:wrap">';h+='<button onclick="connectBackupDir()">'+(dir?'换目录':'连接文件夹')+'</button>';if(dir)h+='<button onclick="restoreFromFile()">从文件恢复</button>';h+='<button onclick="restoreFromIDB()">从浏览器恢复</button>';h+='</span>';
   h+='</div>';  // /.ds-more
   el.innerHTML=h;renderSyncWarn()}
@@ -1897,7 +1904,7 @@ let _sbLocalSig=localStorage.getItem('lpSbLocalSig')||'';
 let _sbCloudBalCache=null,_sbCloudBalAt=0,_sbLastCheckAt=0,_sbLastCheckSavedAt=0,_sbCloudFresh=null;
 function lastCloudCheck(){return localStorage.getItem("lpLastCheck")||""}   // -49：最近一次「成功连上云端」的时间（探测即可，不要求有上传）
 function _sbSetCloudBal(v){try{if(v===null||v===undefined){_sbCloudBalCache=null;_sbCloudBalAt=0;return}var _n=Number(v);if(isFinite(_n)){_sbCloudBalCache=Math.round(_n*10)/10;_sbCloudBalAt=Date.now()}}catch(e){}}
-function _sbAgo(ms){try{if(ms<0)return"—";const s=Math.floor(ms/1000);if(s<15)return"刚刚";if(s<60)return s+" 秒前";const m=Math.floor(s/60);if(m<60)return m+" 分钟前";const h=Math.floor(m/60);if(h<24)return h+" 小时前";return Math.floor(h/24)+" 天前"}catch(e){return"—"}}
+function _sbAgo(ms){try{if(!(ms>=0))return"—";const s=Math.floor(ms/1000);if(s<15)return"刚刚";if(s<60)return s+" 秒前";const m=Math.floor(s/60);if(m<60)return m+" 分钟前";const h=Math.floor(m/60);if(h<24)return h+" 小时前";return Math.floor(h/24)+" 天前"}catch(e){return"—"}}
 function _sbBalDiff(){
   try{
     if(_sbCloudBalCache===null)return null;
@@ -2517,10 +2524,20 @@ async function packCloud(payload){
     return {_gz:gz,_gzver:1,_ver:payload._ver,_dev:payload._dev,_updatedAt:payload._updatedAt,_forced:payload._forced||null};
   }catch(e){return payload}
 }
+// 解压失败必须抛错，不能返回空对象：云端包一旦损坏/被截断，
+// 返回 {days:{}} 会让上层把「解不出来」当成「云端本来就是空的」，进而拿空数据去合并或覆盖。
+// 抛错 → 本次操作整体中止、本机数据一个字节都不动，提示重试即可。
 async function unpackCloudData(d){
   if(!d||typeof d!=='object')return d||{};
   if(!d._gz)return d;
-  try{return JSON.parse(await gunzipB64(d._gz))}catch(e){return {days:{}}}
+  let txt;
+  try{txt=await gunzipB64(d._gz)}
+  catch(e){const er=new Error('云端数据解压失败（包可能损坏或上传被截断）');er._gzFail=1;throw er}
+  let obj;
+  try{obj=JSON.parse(txt)}
+  catch(e){const er=new Error('云端数据解压后无法解析（内容损坏）');er._gzFail=1;throw er}
+  if(!obj||typeof obj!=='object'||obj._gz||!obj.days){const er=new Error('云端数据结构异常（缺少 days），已中止');er._gzFail=1;throw er}
+  return obj;
 }
 function contentSig(){try{return JSON.stringify(cloudPayload(),function(k,v){return SIG_SKIP[k]?undefined:v})}catch(e){return ''}}
 function withTimeout(p,ms,label){
@@ -2530,6 +2547,7 @@ function withTimeout(p,ms,label){
 }
 function humanErr(e){
   const m=(e&&e.message)?e.message:String(e);
+  if(e&&e._gzFail)return m+'（本机数据未改动，请稍后重试）';
   if(e&&e._timeout)return /超时/.test(m)?m:('网络超时：'+(e&&e._label?e._label:'请求')+'没有响应');
   if(/Failed to fetch|NetworkError|Load failed|network error|ERR_/i.test(m))return '连不上云端服务器（断网、代理/VPN 异常，或该域名被拦截）';
   if(/Invalid API key|No API key|apikey/i.test(m))return 'API Key 无效（可能已重置，请在「同步设置」里重新填写）';
