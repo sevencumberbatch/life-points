@@ -1584,14 +1584,14 @@ function trimHistory(arr){
   arr=arr.filter(h=>h&&h.data&&typeof h.data==='object');
   // 快速路径：总量不大时直接返回，避免每次保存都逐条序列化整份 days（每条可达 1MB，比较开销很大）
   if(JSON.stringify(arr).length<300000)return arr;
-  // 2) 去重：days/redeemLog/wheelLog 内容相同即视为冗余（定时同步每次都追加，必须合并掉，否则撑爆 localStorage 配额）
-  const sig=h=>JSON.stringify([h.data.days||{},h.data.redeemLog||[],h.data.wheelLog||{}]);
+  // 2) 去重：用轻量指纹而不是整份 days 序列化（每条快照已经 1MB，逐条 stringify 会卡住保存）
+  const sig=h=>[(Object.keys(h.data.days||{}).length),(h.data._updatedAt||0),(h.data.redeemLog||[]).length,(h.data.wheelLog?Object.keys(h.data.wheelLog).length:0)].join('|');
   const out=[];
   for(let i=arr.length-1;i>=0;i--){const s=sig(arr[i]);if(out.length&&sig(out[out.length-1])===s)continue;out.unshift(arr[i]);}
   arr=out;
-  // 3) 兜底上限：快照每条含完整 days（可达 1MB），现在存 IndexedDB，不占 localStorage 配额
-  while(arr.length>5)arr.shift();
-  while(arr.length>1&&JSON.stringify(arr).length>1500000)arr.shift();
+  // 3) 兜底上限：快照每条含完整 days（约 1MB），存 IndexedDB 不占 localStorage 配额，可放心多留几份
+  while(arr.length>10)arr.shift();
+  while(arr.length>3&&JSON.stringify(arr).length>9000000)arr.shift();
   return arr;
 }
 function save(){clearNtStreakCache();sanitizeCounters(DB);DB._updatedAt=DB._updatedAt||Date.now();
@@ -1608,8 +1608,8 @@ function save(){clearNtStreakCache();sanitizeCounters(DB);DB._updatedAt=DB._upda
     alert('⚠️ 本地存储空间不足，改动无法保存！\n请到「备份与恢复」先导出数据，再清理较早日期的记录。');
     return;
   }
-  // 只有确实有历史时才写，避免启动早期的空数组把 IndexedDB 里的快照覆盖掉
-  if(hist.length){try{idbSet('lpHistory',hist)}catch(e){}}
+  // 只有确实有历史时才写；且做 60 秒节流——每条快照约 1MB，每次保存都写十几 MB 会拖慢手机
+  if(hist.length&&Date.now()-(window.__histFlushAt||0)>60000){window.__histFlushAt=Date.now();try{idbSet('lpHistory',hist)}catch(e){}}
   scheduleBackup();ensureCloud();if(_sbReady){clearTimeout(_syncTimer);_syncTimer=setTimeout(()=>{
     DB._updatedAt=Date.now();
     const h=DB._history;DB._history=[];
