@@ -1777,18 +1777,16 @@ function renderBackup(){const el=document.getElementById('backupBar');if(!el)ret
     if(_sbLastErr)h+=' · <b style="color:var(--neg)">失败：'+_sbLastErr+'</b>';
     else{let _same=false;try{_same=(contentSig()===_sbLocalSig)}catch(e){}
       h+=_same?' · <b style="color:var(--skill)">改动已上传</b>':' · <b style="color:var(--neg)">有改动待上传</b>'}
+    // 本地备份提醒：手机简版只有这一行，所以并进云同步状态末尾
+    try{
+      const lb2=lastBackupTime();
+      if(_dirHandle)h+=' · 📁 '+(lb2?_sbAgo(Date.now()-lb2):'待写入');
+      else if(window.__pendingDir)h+=' · 📁 <b style="color:var(--neg)">备份待授权</b>';
+      else h+=' · 📁 <span style="color:var(--muted)">未连备份</span>';
+    }catch(e){}
     h+='</span>';
   }else{
     h+='<span>☁️ 云同步：<b style="color:var(--muted)">未配置</b></span>';
-  }
-  // 目录备份状态：目录"看着连着"但文件不写是最难自查的故障，这里把三种状态和最近一次错误都摊开
-  {
-    let ds;
-    if(_dirHandle)ds='📁 目录备份：<b style="color:var(--skill)">'+_dirHandle.name+'</b> · 上次 '+lbStr;
-    else if(window.__pendingDir)ds='📁 目录备份：<b style="color:var(--neg)">待授权</b> · 点一下屏幕即可恢复（浏览器要求用户手势）';
-    else ds='📁 目录备份：<b style="color:var(--muted)">未连接</b>';
-    if(window.__lastBackupErr)ds+=' · <b style="color:var(--neg)">失败：'+window.__lastBackupErr+'</b>';
-    h+='<span>'+ds+'</span>';
   }
   // 手机端只显示上面这一行状态 + 「管理」按钮；其余内容收进 .ds-more，点开才展开（桌面端 .ds-toggle 隐藏、.ds-more 始终显示）
   h+='<button class="ds-toggle" id="dataMoreBtn" onclick="toggleDataMore()">'+(_dsMoreOpen?'收起 ‹':'管理 ›')+'</button>';
@@ -2492,6 +2490,38 @@ const SIG_SKIP={_updatedAt:1,_guard:1,_history:1,_forcedSeen:1,_ver:1,_dev:1};
 // 上传包顺带带上「写入方版本 + 设备号」。另一端点「一键对账」时就能看到
 // 云端最后一次是被哪个版本、哪台设备写的 —— 「是不是有一端还在跑旧版本」从此一眼可见。
 function cloudPayload(){const o={};for(const k in DB){if(k==='_history')continue;o[k]=DB[k]}try{o._ver=APP_VERSION;o._dev=myDev()}catch(e){}return o}
+// ===== 云端包压缩 =====
+// days 已涨到约 1MB，整包明文上传写入耗时 8 秒以上，贴着 Supabase 免费版的语句超时边缘，会偶发失败。
+// 用浏览器内置 CompressionStream 压成 gzip 再 base64（实测 1.1MB → 约 80KB），传输与写入都不再接近超时。
+// 不支持的浏览器自动退回明文上传，行为与原来一致；读取端两种格式都能认。
+async function gzipB64(str){
+  if(typeof CompressionStream!=='function')return null;
+  const cs=new CompressionStream('gzip');
+  const ab=await new Response(new Blob([str]).stream().pipeThrough(cs)).arrayBuffer();
+  const u8=new Uint8Array(ab);
+  let bin='';const CH=0x8000;
+  for(let i=0;i<u8.length;i+=CH)bin+=String.fromCharCode.apply(null,u8.subarray(i,i+CH));
+  return btoa(bin);
+}
+async function gunzipB64(b64){
+  const bin=atob(b64);const u8=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
+  const ds=new DecompressionStream('gzip');
+  return await new Response(new Blob([u8]).stream().pipeThrough(ds)).text();
+}
+async function packCloud(payload){
+  try{
+    const gz=await gzipB64(JSON.stringify(payload));
+    if(!gz)return payload;
+    // 明文只留少量元信息便于诊断与版本比对；_forced 必须原样带出，否则「以本机覆盖云端」的强制标记会丢
+    return {_gz:gz,_gzver:1,_ver:payload._ver,_dev:payload._dev,_updatedAt:payload._updatedAt,_forced:payload._forced||null};
+  }catch(e){return payload}
+}
+async function unpackCloudData(d){
+  if(!d||typeof d!=='object')return d||{};
+  if(!d._gz)return d;
+  try{return JSON.parse(await gunzipB64(d._gz))}catch(e){return {days:{}}}
+}
 function contentSig(){try{return JSON.stringify(cloudPayload(),function(k,v){return SIG_SKIP[k]?undefined:v})}catch(e){return ''}}
 function withTimeout(p,ms,label){
   let timer=null;
@@ -2532,7 +2562,7 @@ function _sbMarkOk(iso){
 async function sbInsert(syncKey){
   const payload=cloudPayload();payload._updatedAt=Date.now();
   const iso=new Date().toISOString();
-  const r=await withTimeout(_sbApp.from('life_points').insert({sync_key:syncKey,data:payload,updated_at:iso}).select('sync_key'),45000,'首次上传');
+  const r=await withTimeout(_sbApp.from('life_points').insert({sync_key:syncKey,data:await packCloud(payload),updated_at:iso}).select('sync_key'),45000,'首次上传');
   if(r.error)throw r.error;
   _sbMarkOk(iso);
 }
@@ -2541,7 +2571,7 @@ async function sbInsert(syncKey){
 async function sbPush(syncKey){
   const payload=cloudPayload();payload._updatedAt=Date.now();
   const iso=new Date().toISOString();
-  const r=await withTimeout(_sbApp.from('life_points').update({data:payload,updated_at:iso}).eq('sync_key',syncKey).select('sync_key'),45000,'上传');
+  const r=await withTimeout(_sbApp.from('life_points').update({data:await packCloud(payload),updated_at:iso}).eq('sync_key',syncKey).select('sync_key'),45000,'上传');
   if(r.error)throw r.error;
   if(!r.data||!r.data.length){await sbInsert(syncKey);return}
   _sbMarkOk(iso);
@@ -2578,7 +2608,7 @@ async function syncDoctor(){
     t=Date.now();
     try{const r=await withTimeout(_sbApp.from('life_points').select('*').eq('sync_key',sk),30000,'诊断·下载');
       if(r.error)throw r.error;
-      const sz=(r.data&&r.data.length)?JSON.stringify(r.data[0].data).length:0;
+      const sz=(r.data&&r.data.length)?JSON.stringify(await unpackCloudData(r.data[0].data)).length:0;
       L.push('② 下载整包：✅ 云端包 '+(sz/1024).toFixed(0)+'KB · '+(Date.now()-t)+'ms');
     }catch(e){L.push('② 下载整包：❌ '+(e&&e._timeout?e.message:humanErr(e))+'｜原始：'+(e&&e.message)+' · '+(Date.now()-t)+'ms')}
     t=Date.now();
@@ -2590,9 +2620,9 @@ async function syncDoctor(){
     t=Date.now();
     try{
       const payload=cloudPayload();payload._updatedAt=Date.now();
-      const r=await withTimeout(_sbApp.from('life_points').update({data:payload,updated_at:new Date().toISOString()}).eq('sync_key',sk).select('sync_key'),60000,'诊断·真实上传');
+      const r=await withTimeout(_sbApp.from('life_points').update({data:await packCloud(payload),updated_at:new Date().toISOString()}).eq('sync_key',sk).select('sync_key'),60000,'诊断·真实上传');
       if(r.error)throw r.error;
-      L.push('④ 真实上传：✅ '+(JSON.stringify(payload).length/1024).toFixed(0)+'KB 写入成功 · '+(Date.now()-t)+'ms');
+      L.push('④ 真实上传：✅ '+(JSON.stringify(await packCloud(payload)).length/1024).toFixed(0)+'KB 写入成功 · '+(Date.now()-t)+'ms');
     }catch(e){
       L.push('④ 真实上传：❌ '+(e&&e._timeout?e.message:humanErr(e))+'｜code='+((e&&e.code)||'')+' status='+((e&&e.status)||'')+' msg='+String((e&&e.message)||'').slice(0,140)+' · '+(Date.now()-t)+'ms');
     }
@@ -2647,7 +2677,7 @@ async function reconcile(){
   try{
     const r=await withTimeout(_sbApp.from('life_points').select('*').eq('sync_key',sk),30000,'对账·下载');
     if(r.error)throw r.error;
-    if(r.data&&r.data.length){ cloudData=r.data[0].data; cloudUpdated=r.data[0].updated_at; }
+    if(r.data&&r.data.length){ cloudData=await unpackCloudData(r.data[0].data); cloudUpdated=r.data[0].updated_at; }
   }catch(e){ alert('拉取云端失败：'+humanErr(e)); return; }
 
   const L=[];
@@ -2835,7 +2865,7 @@ async function cloudSync(){
     if(!rows.length){await sbInsert(syncKey);return}
     const cloud=rows[0];
     const cloudTime=Date.parse(cloud.updated_at)||0;
-    const cloudData=JSON.parse(JSON.stringify(cloud.data));
+    const cloudData=JSON.parse(JSON.stringify(await unpackCloudData(cloud.data)));
     const prevHist=(DB._history||[]).slice(); // -47：历史快照以本机为准（不再上传，也不会被云端覆盖）
     // —— 权威版本机制（2026-09-12-30 拆除「自动整包覆盖」）——
     // 旧逻辑：云端带 _forced 且本机版本不同 → DB=cloudData 整包覆盖本机。
@@ -2935,7 +2965,7 @@ async function overwriteCloudFromLocal(skipConfirm){
     const{data:rows,error}=await _sbApp.from('life_points').select('*').eq('sync_key',syncKey);
     if(error)throw error;
     if(rows&&rows.length>0){
-      const oldData=JSON.parse(JSON.stringify(rows[0].data));delete oldData._history;
+      const oldData=JSON.parse(JSON.stringify(await unpackCloudData(rows[0].data)));delete oldData._history;
       let hist=DB._history||[];
       hist.push({data:oldData,updated_at:rows[0].updated_at,ts:(new Date(rows[0].updated_at).getTime())||Date.now()});
       hist=trimHistory(hist);
@@ -2956,7 +2986,7 @@ async function restoreLocalFromCloud(){
     const{data:rows,error}=await _sbApp.from('life_points').select('*').eq('sync_key',syncKey);
     if(error)throw error;
     if(!rows||rows.length===0){alert('云端暂无数据，无法恢复');return}
-    const cloudData=JSON.parse(JSON.stringify(rows[0].data));
+    const cloudData=JSON.parse(JSON.stringify(await unpackCloudData(rows[0].data)));
     try{localStorage.setItem('lpSyncPreMergeBackup',JSON.stringify(DB))}catch(e){}
     const oldLocal=JSON.parse(JSON.stringify(DB));delete oldLocal._history;
     let hist=cloudData._history||DB._history||[];
