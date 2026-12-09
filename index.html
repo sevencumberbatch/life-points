@@ -2520,12 +2520,29 @@ async function syncDoctor(){
       if(r.error)throw r.error;
       L.push('③ 写入权限：✅ 成功（未改动任何数据）· '+(Date.now()-t)+'ms');
     }catch(e){L.push('③ 写入权限：❌ '+(e&&e._timeout?e.message:humanErr(e))+'｜原始：'+(e&&e.message)+' · '+(Date.now()-t)+'ms')}
+    // 真实上传：直接推一次完整包（内容与本机一致，不会改坏数据），拿到的是真错误码而不是猜
+    t=Date.now();
+    try{
+      const payload=cloudPayload();payload._updatedAt=Date.now();
+      const r=await withTimeout(_sbApp.from('life_points').update({data:payload,updated_at:new Date().toISOString()}).eq('sync_key',sk).select('sync_key'),60000,'诊断·真实上传');
+      if(r.error)throw r.error;
+      L.push('④ 真实上传：✅ '+(JSON.stringify(payload).length/1024).toFixed(0)+'KB 写入成功 · '+(Date.now()-t)+'ms');
+    }catch(e){
+      L.push('④ 真实上传：❌ '+(e&&e._timeout?e.message:humanErr(e))+'｜code='+((e&&e.code)||'')+' status='+((e&&e.status)||'')+' msg='+String((e&&e.message)||'').slice(0,140)+' · '+(Date.now()-t)+'ms');
+    }
   }else{
     L.push('① 云同步未就绪：'+(_sbReady?'同步密码未设置':'同步组件未加载或未配置'));
   }
   const loc=JSON.stringify(DB).length,up=JSON.stringify(cloudPayload()).length;
-  L.push('④ 本机数据：'+(loc/1024).toFixed(0)+'KB｜上传包：'+(up/1024).toFixed(0)+'KB｜历史快照：'+((loc-up)/1024).toFixed(0)+'KB（只留本机，不上传）');
-  L.push('⑤ 上次成功同步：'+(lastCloudSync()?new Date(lastCloudSync()).toLocaleString('zh-CN'):'从未')+'｜连续失败：'+(_sbFailN||0)+' 次');
+  L.push('⑤ 本机数据：'+(loc/1024).toFixed(0)+'KB｜上传包：'+(up/1024).toFixed(0)+'KB｜历史快照：'+((loc-up)/1024).toFixed(0)+'KB（只留本机，不上传）');
+  // 找出把包撑大的字段，便于判断是"历史记录太多"还是"某一块异常膨胀"
+  try{
+    const parts=[];
+    for(const k in DB){if(k==='_history')continue;parts.push([k,JSON.stringify(DB[k]).length])}
+    parts.sort((a,b)=>b[1]-a[1]);
+    L.push('⑥ 上传包构成：'+parts.slice(0,6).map(x=>x[0]+' '+(x[1]/1024).toFixed(0)+'KB').join(' / ')+'（共 '+parts.length+' 项）');
+  }catch(e){}
+  L.push('⑦ 上次成功同步：'+(lastCloudSync()?new Date(lastCloudSync()).toLocaleString('zh-CN'):'从未')+'｜连续失败：'+(_sbFailN||0)+' 次');
   const txt=L.join('\n');
   try{console.log(txt)}catch(e){}
   try{if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(txt)}catch(e){}
