@@ -1582,20 +1582,41 @@ function trimHistory(arr){
   arr=(arr||[]).slice();
   // 1) 丢弃无 data 字段的残缺快照
   arr=arr.filter(h=>h&&h.data&&typeof h.data==='object');
+  // 快速路径：总量不大时直接返回，避免每次保存都逐条序列化整份 days（每条可达 1MB，比较开销很大）
+  if(JSON.stringify(arr).length<300000)return arr;
   // 2) 去重：days/redeemLog/wheelLog 内容相同即视为冗余（定时同步每次都追加，必须合并掉，否则撑爆 localStorage 配额）
   const sig=h=>JSON.stringify([h.data.days||{},h.data.redeemLog||[],h.data.wheelLog||{}]);
   const out=[];
   for(let i=arr.length-1;i>=0;i--){const s=sig(arr[i]);if(out.length&&sig(out[out.length-1])===s)continue;out.unshift(arr[i]);}
   arr=out;
-  // 3) 双上限兜底（每条快照含完整 days，约 30KB，12 条≈360KB，远低于 5MB 配额）
-  while(arr.length>12)arr.shift();
-  while(arr.length>3&&JSON.stringify(arr).length>400000)arr.shift();
+  // 3) 兜底上限：快照每条含完整 days（可达 1MB），现在存 IndexedDB，不占 localStorage 配额
+  while(arr.length>5)arr.shift();
+  while(arr.length>1&&JSON.stringify(arr).length>1500000)arr.shift();
   return arr;
 }
 function save(){clearNtStreakCache();sanitizeCounters(DB);DB._updatedAt=DB._updatedAt||Date.now();
-  try{localStorage.setItem(KEY,JSON.stringify(DB))}
-  catch(e){console.error('存储失败(可能配额满):',e.message);alert('⚠️ 本地存储空间不足，改动无法保存！\n请到「备份与恢复」→ 云历史仅保留最近 10 条即可，或先导出数据备份。');return}
-  scheduleBackup();ensureCloud();if(_sbReady){clearTimeout(_syncTimer);_syncTimer=setTimeout(()=>{DB._updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(DB));cloudSync()},2000)}}
+  // 历史快照每条都含完整 days，体积可达上 MB；放在 localStorage 里会把 5MB 配额吃满，
+  // 导致主数据写不进去（setItem 抛 exceeded the quota，改动直接丢失）。
+  // 改为：主数据仍存 localStorage，历史快照单独存 IndexedDB（配额大得多）。
+  const hist=Array.isArray(DB._history)?trimHistory(DB._history):[];
+  DB._history=[];
+  let mainOk=false;
+  try{localStorage.setItem(KEY,JSON.stringify(DB));mainOk=true}
+  catch(e){console.error('存储失败(可能配额满):',e.message)}
+  DB._history=hist;
+  if(!mainOk){
+    alert('⚠️ 本地存储空间不足，改动无法保存！\n请到「备份与恢复」先导出数据，再清理较早日期的记录。');
+    return;
+  }
+  // 只有确实有历史时才写，避免启动早期的空数组把 IndexedDB 里的快照覆盖掉
+  if(hist.length){try{idbSet('lpHistory',hist)}catch(e){}}
+  scheduleBackup();ensureCloud();if(_sbReady){clearTimeout(_syncTimer);_syncTimer=setTimeout(()=>{
+    DB._updatedAt=Date.now();
+    const h=DB._history;DB._history=[];
+    try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){console.error('存储失败(可能配额满):',e.message)}
+    DB._history=h;
+    cloudSync()
+  },2000)}}
 
 /* === PWA：可安装成 App（manifest.webmanifest 静态引用 + Service Worker 离线缓存）=== */
 let _deferredPrompt=null;
@@ -1813,7 +1834,7 @@ function renderSyncWarn(){
   el.innerHTML='<span><span class="sw-t">'+icon+' '+msg+'</span> · '+escapeHtml(tip)+'</span>'
     +'<span style="margin-left:auto;white-space:nowrap">'+btns+'</span>';
 }
-async function initBackup(){await loadDirHandle();if(_dirHandle){await scheduleBackup()}renderBackup();if(!localStorage.getItem(KEY)||Object.keys(DB.days||{}).length===0){const snap=await idbGet('snapshot');if(snap){if(confirm('检测到浏览器内自动备份，但当前无数据。是否恢复？')){DB=snap;save();render()}}}}
+async function initBackup(){idbGet('lpHistory').then(h=>{if(Array.isArray(h)&&h.length&&(!DB._history||!DB._history.length))DB._history=h}).catch(function(){});await loadDirHandle();if(_dirHandle){await scheduleBackup()}renderBackup();if(!localStorage.getItem(KEY)||Object.keys(DB.days||{}).length===0){const snap=await idbGet('snapshot');if(snap){if(confirm('检测到浏览器内自动备份，但当前无数据。是否恢复？')){DB=snap;save();render()}}}}
 
 /* === 云端同步模块（Supabase）=== */
 const SB_SDK_URL='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
