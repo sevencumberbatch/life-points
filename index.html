@@ -1657,7 +1657,31 @@ async function connectBackupDir(){if(!window.showDirectoryPicker){alert('当前�
   const h=await showDirectoryPicker({mode:'readwrite'});_dirHandle=h;await idbSet('dirHandle',h);await scheduleBackup();
   alert('已连接备份目录：'+h.name+'\n之后每次改动自动创建带时间的备份文件（如 backup-2026-08-04-1711.json）\n同一天多次修改会保留多个版本，历史备份保留30天');
 }catch(e){if(e.name!=='AbortError')alert('连接失败：'+e.message)}}
-async function cleanOldBackups(){if(!_dirHandle)return;try{const cutoff=Date.now()-30*86400000;for await(const entry of _dirHandle.values()){const m=entry.name.match(/^backup-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})\.json$/);if(m){const ft=new Date(m[1],m[2]-1,m[3],m[4],m[5]).getTime();if(ft<cutoff){try{await _dirHandle.removeEntry(entry.name)}catch(e){}}}}}catch(e){}}
+// 备份保留策略：30 天内全留（可回滚到任意一次改动）；30 天以上每天只留最新一份；超过 2 年才删。
+// 这样长期跑也不会一天几十个文件把手机撑爆，同时早年仍留得住。
+async function cleanOldBackups(){if(!_dirHandle)return;
+  // 每次备份都遍历文件夹很慢，这里每小时最多清理一次
+  if(Date.now()-(window.__cleanAt||0)<3600000)return;window.__cleanAt=Date.now();
+  try{
+    const now=Date.now(),keepAll=30*86400000,keepDay=730*86400000;
+    const list=[];
+    for await(const entry of _dirHandle.values()){
+      const m=entry.name.match(/^backup-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})\.json$/);
+      if(!m)continue;
+      list.push({name:entry.name,ft:new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]).getTime(),day:m[1]+m[2]+m[3]});
+    }
+    list.sort((a,b)=>b.ft-a.ft);
+    const seenDay={};
+    for(const it of list){
+      const age=now-it.ft;
+      if(age>keepDay){try{await _dirHandle.removeEntry(it.name)}catch(e){}continue}
+      if(age>keepAll){
+        if(seenDay[it.day]){try{await _dirHandle.removeEntry(it.name)}catch(e){}}
+        else seenDay[it.day]=1;
+      }
+    }
+  }catch(e){}
+}
 // 手动恢复的统一落地：生成权威版本标记（_forced）+ 立即上传云端成为最新；其他设备同步时整包覆盖一次，之后系统照常自动运行
 // 2026-10-22-54 修复：原来这里 DB=JSON.parse(JSON.stringify(snap)) 是「整包覆盖」，
 //   会用旧快照把本机恢复之后新记的数据（步数/称重/洗晾/当天新打卡）整段抹掉 ——
