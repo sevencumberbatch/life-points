@@ -2563,7 +2563,12 @@ async function syncDoctor(){
     parts.sort((a,b)=>b[1]-a[1]);
     L.push('⑥ 上传包构成：'+parts.slice(0,6).map(x=>x[0]+' '+(x[1]/1024).toFixed(0)+'KB').join(' / ')+'（共 '+parts.length+' 项）');
   }catch(e){}
-  L.push('⑦ 上次成功同步：'+(lastCloudSync()?new Date(lastCloudSync()).toLocaleString('zh-CN'):'从未')+'｜连续失败：'+(_sbFailN||0)+' 次');
+  // 真正决定会不会写失败的是 localStorage 实际占用量（UTF-16 计，1 字符 2 字节）
+  try{
+    const raw=localStorage.getItem(KEY)||'';
+    L.push('⑦ 本地存储占用：'+(raw.length/1024).toFixed(0)+'KB 字符 ≈ '+(raw.length*2/1024/1024).toFixed(2)+'MB（配额约 5MB）');
+  }catch(e){}
+  L.push('⑧ 上次成功同步：'+(lastCloudSync()?new Date(lastCloudSync()).toLocaleString('zh-CN'):'从未')+'｜连续失败：'+(_sbFailN||0)+' 次');
   const txt=L.join('\n');
   try{console.log(txt)}catch(e){}
   try{if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(txt)}catch(e){}
