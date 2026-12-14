@@ -1569,7 +1569,7 @@ function load(){try{const r=localStorage.getItem(KEY);if(r){DB=JSON.parse(r);
    背景：曾因手机 PWA/浏览器缓存了旧 index.html，导致统计区渲染异常（兑换记录"对不上"）。
    此后每次发布新版本递增 APP_VERSION；用户打开时若发现版本变化，提示完全关闭重开，
    确保跑的是最新代码，避免旧缓存残留造成同类显示问题。 */
-const APP_VERSION='2026-12-14-81';
+const APP_VERSION='2026-12-14-82';
 try{
   const lastVer=localStorage.getItem('lpVer');
   if(lastVer&&lastVer!==APP_VERSION){
@@ -1632,7 +1632,7 @@ function preMergeBackup(){try{idbSet('preMerge',DB)}catch(e){}}
      ① 全量没载入完成前，绝不写 daysAll（会拿热窗口覆盖掉历史）；
      ② 全量没载入完成前，绝不上传云端、不导出、不写文件夹备份（会拿残缺数据覆盖好数据）；
      ③ 首次升级时，先把 localStorage 里的全量落进 IDB，确认写成功后才裁剪 localStorage。 */
-const DAYS_HOT=120;
+const DAYS_HOT=60;
 // _daysInIdb=false 是降级模式：IndexedDB 不可用时仍把全量留在 localStorage（退回旧行为），
 //   绝不能「以为搬走了」却把老日子裁掉——那才是真正的数据丢失。
 let _daysReady=false,_daysInIdb=false,_daysLoadP=null,_daysTimer=null;
@@ -8121,7 +8121,7 @@ function initTodoSystem(){
 }
 installPWA();
 load();
-// days 冷热分离：load() 只拿到最近 120 天，这里立刻异步补齐全量（与输密码并行），
+// days 冷热分离：load() 只拿到最近 60 天，这里立刻异步补齐全量（与输密码并行），
 // 补完会重绘一次；在此之前云同步/导出/文件夹备份都被拦住，不会用残缺数据覆盖好数据。
 ensureDays();
 // 遗留清理：早期版本把「合并前副本」写在 localStorage（实测残留 734KB），现在改存 IndexedDB，
