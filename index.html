@@ -1569,7 +1569,7 @@ function load(){try{const r=localStorage.getItem(KEY);if(r){DB=JSON.parse(r);
    背景：曾因手机 PWA/浏览器缓存了旧 index.html，导致统计区渲染异常（兑换记录"对不上"）。
    此后每次发布新版本递增 APP_VERSION；用户打开时若发现版本变化，提示完全关闭重开，
    确保跑的是最新代码，避免旧缓存残留造成同类显示问题。 */
-const APP_VERSION='2026-12-14-80';
+const APP_VERSION='2026-12-14-81';
 try{
   const lastVer=localStorage.getItem('lpVer');
   if(lastVer&&lastVer!==APP_VERSION){
@@ -2667,7 +2667,20 @@ async function unpackCloudData(d){
   if(!obj||typeof obj!=='object'||obj._gz||!obj.days){const er=new Error('云端数据结构异常（缺少 days），已中止');er._gzFail=1;throw er}
   return obj;
 }
-function contentSig(){try{return JSON.stringify(cloudPayload(),function(k,v){return SIG_SKIP[k]?undefined:v})}catch(e){return ''}}
+// 内容指纹：原来直接把整包 JSON 当指纹返回并存进 localStorage('lpSbLocalSig')，
+// 等于在浏览器里又存了一份完整数据（诊断 ⑦b 实测 1247KB）——热窗口省下来的空间全被它吃回去了。
+// 改为定长哈希：只用来判断「本机内容是否与上次上传一致」，不需要可读性。
+function contentSig(){
+  let s;
+  try{s=JSON.stringify(cloudPayload(),function(k,v){return SIG_SKIP[k]?undefined:v})}catch(e){return ''}
+  let h1=0x811c9dc5,h2=0x1b873593;
+  for(let i=0;i<s.length;i++){
+    const c=s.charCodeAt(i);
+    h1=(h1^c)>>>0;h1=(h1*16777619)>>>0;
+    h2=(h2^((c<<3)+i))>>>0;h2=(h2*2654435761)>>>0;
+  }
+  return s.length+'-'+h1.toString(36)+'-'+h2.toString(36);
+}
 function withTimeout(p,ms,label){
   let timer=null;
   const guard=new Promise(function(_,rej){timer=setTimeout(function(){const e=new Error('网络超时：'+(label||'请求')+'超过 '+(ms/1000)+' 秒没有响应');e._timeout=true;e._label=label||'请求';rej(e)},ms)});
@@ -8111,6 +8124,11 @@ load();
 // days 冷热分离：load() 只拿到最近 120 天，这里立刻异步补齐全量（与输密码并行），
 // 补完会重绘一次；在此之前云同步/导出/文件夹备份都被拦住，不会用残缺数据覆盖好数据。
 ensureDays();
+// 遗留清理：早期版本把「合并前副本」写在 localStorage（实测残留 734KB），现在改存 IndexedDB，
+// 这个键已经没有任何读取方，留着只会继续占配额。
+try{localStorage.removeItem('lpSyncPreMergeBackup')}catch(e){}
+// 同理：旧版指纹是整包 JSON（1247KB），直接删掉，让它按新格式重算一次（只会多传一次，不会丢数据）
+try{const _og=localStorage.getItem('lpSbLocalSig');if(_og&&_og.length>200)localStorage.removeItem('lpSbLocalSig')}catch(e){}
 applyTheme(getTheme());
 applyDiscreet(isDiscreet());
 // 底部 tabbar、悬浮养成球等节点在本脚本之后才解析，DOM 就绪后再套一次（幂等：原文已缓存）
