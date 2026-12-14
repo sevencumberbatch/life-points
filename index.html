@@ -1569,7 +1569,7 @@ function load(){try{const r=localStorage.getItem(KEY);if(r){DB=JSON.parse(r);
    背景：曾因手机 PWA/浏览器缓存了旧 index.html，导致统计区渲染异常（兑换记录"对不上"）。
    此后每次发布新版本递增 APP_VERSION；用户打开时若发现版本变化，提示完全关闭重开，
    确保跑的是最新代码，避免旧缓存残留造成同类显示问题。 */
-const APP_VERSION='2026-12-14-79';
+const APP_VERSION='2026-12-14-80';
 try{
   const lastVer=localStorage.getItem('lpVer');
   if(lastVer&&lastVer!==APP_VERSION){
@@ -1600,49 +1600,146 @@ function trimHistory(arr){
 //   → 同步在「合并后落盘」这一步就断了，之后才轮到的上传根本没执行。
 //   表现极具误导性：① 读、② 下载、③ 写权限、④ 真实上传全部 ✅，但 ⑧ 显示连续失败、
 //   上次成功停在几天前。所以凡是写主数据，一律走这里，不允许在别处直接 setItem。
-// 序列化主数据时永远剔除 _history（历史快照只存 IndexedDB，体积动辄 1.8MB）。
-// 用浅拷贝而不是「临时清空再还原」：后者序列化出来的 JSON 里仍带着 "_history":[]，
-// 而且一旦中途抛错，DB 上的历史就有被清空的风险。
-function stripHistJson(db){
+// 序列化主数据时永远剔除 _history，并且只保留最近 DAYS_HOT 天（其余在 IndexedDB）。
+function slimJson(db){
   const t=db||DB,o={};
-  for(const k in t){if(k!=='_history')o[k]=t[k]}
+  for(const k in t){
+    if(k==='_history')continue;
+    if(k==='days'){o.days=_daysInIdb?hotDays(t.days):(t.days||{});continue}
+    o[k]=t[k];
+  }
   return JSON.stringify(o);
 }
 function persistLocal(db){
   let err='';
-  try{localStorage.setItem(KEY,stripHistJson(db))}
+  try{localStorage.setItem(KEY,slimJson(db))}
   catch(e){err=(e&&e.message)||String(e)}
   window.__lastLocalErr=err;
   if(err)try{console.error('本地落盘失败:',err)}catch(_){}
   return !err;
 }
-// 合并前的安全副本：同样不能带历史，否则单这一项就能吃掉 3MB 配额
-function preMergeBackup(){try{localStorage.setItem('lpSyncPreMergeBackup',stripHistJson(DB))}catch(e){}}
+// 合并前的安全副本：全量放 IndexedDB（localStorage 放不下，且没有读取方，不该占配额）
+function preMergeBackup(){try{idbSet('preMerge',DB)}catch(e){}}
+
+/* ===== days 冷热分离（2026-12-14）：拆掉 localStorage 的 5MB 墙 =====
+   为什么必须做：days 已 1149KB 字符，按每天约 3KB 增长，一两年后单它就能顶满 5MB 配额，
+   「撑十几二十年」的目标会先死在浏览器存储上，而不是死在代码里。
+   做法：
+     · localStorage 只留最近 DAYS_HOT 天 —— 启动可同步渲染，当天改动立即落盘，不依赖异步；
+     · 全量 days 存 IndexedDB 的 daysAll，写入 1.2 秒防抖，页面隐藏/关闭时强制刷一次；
+     · 启动后异步把全量补充进来并重绘一次（约几十毫秒，用户几乎无感）。
+   三条铁律：
+     ① 全量没载入完成前，绝不写 daysAll（会拿热窗口覆盖掉历史）；
+     ② 全量没载入完成前，绝不上传云端、不导出、不写文件夹备份（会拿残缺数据覆盖好数据）；
+     ③ 首次升级时，先把 localStorage 里的全量落进 IDB，确认写成功后才裁剪 localStorage。 */
+const DAYS_HOT=120;
+// _daysInIdb=false 是降级模式：IndexedDB 不可用时仍把全量留在 localStorage（退回旧行为），
+//   绝不能「以为搬走了」却把老日子裁掉——那才是真正的数据丢失。
+let _daysReady=false,_daysInIdb=false,_daysLoadP=null,_daysTimer=null;
+
+function hotDays(days){
+  const src=days||{};
+  const ks=Object.keys(src);
+  if(ks.length<=DAYS_HOT)return src;
+  ks.sort();
+  const keep={};
+  for(const k of ks.slice(ks.length-DAYS_HOT))keep[k]=src[k];
+  return keep;
+}
+// 带成功反馈的 IDB 写入：idbSet 会吞掉异常，迁移时「以为写成功了其实没有」会直接丢历史
+function idbSetOK(k,v){
+  return new Promise(function(res){
+    try{
+      const r=indexedDB.open('lpBackup',1);
+      r.onupgradeneeded=function(){if(!r.result.objectStoreNames.contains('kv'))r.result.createObjectStore('kv')};
+      r.onsuccess=function(){
+        const db=r.result;
+        try{
+          const tx=db.transaction('kv','readwrite');
+          tx.objectStore('kv').put(v,k);
+          tx.oncomplete=function(){res(true)};
+          tx.onerror=function(){res(false)};
+          tx.onabort=function(){res(false)};
+        }catch(e){res(false)}
+      };
+      r.onerror=function(){res(false)};
+    }catch(e){res(false)}
+  });
+}
+function ensureDays(){
+  if(_daysReady)return Promise.resolve(true);
+  if(_daysLoadP)return _daysLoadP;
+  _daysLoadP=(async function(){
+    let all=null;
+    try{all=await idbGet('daysAll')}catch(e){}
+    if(all&&typeof all==='object'&&Object.keys(all).length){
+      // 以 IDB 为全量基底，localStorage 的热窗口更新（可能还没刷进 IDB），同名日期以本机为准
+      DB.days=Object.assign({},all,DB.days||{});
+      _daysInIdb=true;
+    }else{
+      // 首次升级：localStorage 里还是全量，先落一份进 IDB，确认成功才允许裁剪
+      const ok=await idbSetOK('daysAll',DB.days||{});
+      if(ok){_daysInIdb=true}
+      else{
+        // IDB 不可用：保持全量留在 localStorage（旧行为），只是不再有 5MB 的余量
+        _daysInIdb=false;_daysReady=true;
+        try{console.warn('IndexedDB 不可用，days 仍全量保存在 localStorage')}catch(e){}
+        persistLocal(DB);
+        return true;
+      }
+    }
+    _daysReady=true;
+    persistLocal(DB);                                   // 此时写 localStorage 已安全，只落热窗口
+    try{render()}catch(e){}
+    try{scheduleBackup()}catch(e){}
+    return true;
+  })().catch(function(){
+    // 出了意外也不能把整个 App 卡死在「未就绪」：退回旧行为，数据不会因此变少
+    _daysLoadP=null;_daysInIdb=false;_daysReady=true;
+    return false;
+  });
+  return _daysLoadP;
+}
+function scheduleDaysWrite(){
+  if(!_daysReady||!_daysInIdb)return;                  // 铁律①
+  clearTimeout(_daysTimer);
+  _daysTimer=setTimeout(flushDays,1200);
+}
+async function flushDays(){
+  if(!_daysReady||!_daysInIdb)return;
+  clearTimeout(_daysTimer);_daysTimer=null;
+  await idbSetOK('daysAll',DB.days||{});
+}
+window.addEventListener('pagehide',function(){if(_daysReady&&_daysInIdb)try{idbSetOK('daysAll',DB.days||{})}catch(e){}});
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='hidden'&&_daysReady&&_daysInIdb)try{idbSetOK('daysAll',DB.days||{})}catch(e){}
+});
+// 同步类入口（导出/上传/写文件夹）必须等全量就绪：缺了老日子导出去的备份就是残的
+function daysReadyOrWarn(){
+  if(_daysReady)return true;
+  ensureDays();
+  alert('正在读取全部历史数据，请稍等一两秒再操作（这条提示只会在刚打开的那几秒出现）。');
+  return false;
+}
 function save(){clearNtStreakCache();sanitizeCounters(DB);DB._updatedAt=DB._updatedAt||Date.now();
   // 历史快照每条都含完整 days，体积可达上 MB；放在 localStorage 里会把 5MB 配额吃满，
   // 导致主数据写不进去（setItem 抛 exceeded the quota，改动直接丢失）。
-  // 改为：主数据仍存 localStorage，历史快照单独存 IndexedDB（配额大得多）。
+  // 现在：main 只存「配置 + 最近 DAYS_HOT 天」，历史快照与全量 days 都在 IndexedDB。
   const hist=Array.isArray(DB._history)?trimHistory(DB._history):[];
-  DB._history=[];
-  let mainOk=false;
-  try{localStorage.setItem(KEY,JSON.stringify(DB));mainOk=true}
-  catch(e){console.error('存储失败(可能配额满):',e.message)}
   DB._history=hist;
+  const mainOk=persistLocal(DB);
   if(!mainOk){
     // 主数据写不进去时，至少把整包（含历史）存进 IndexedDB —— 否则一关页面改动就全没了。
-    // 原来这里直接 return，连快照都不写，是最容易被忽略的一处丢失风险。
-    try{idbSet('snapshot',DB);idbSet('lpHistory',hist)}catch(e){}
-    window.__lastLocalErr=(window.__lastLocalErr||'')||'localStorage 配额已满';
+    try{idbSet('snapshot',DB);idbSet('lpHistory',hist);idbSetOK('daysAll',DB.days||{})}catch(e){}
     alert('⚠️ 本地存储空间不足，改动无法保存到浏览器！\n已临时存入浏览器大容量备份，请到「备份与恢复」导出数据文件，再清理较早日期的记录。');
     return;
   }
   // 只有确实有历史时才写；且做 60 秒节流——每条快照约 1MB，每次保存都写十几 MB 会拖慢手机
   if(hist.length&&Date.now()-(window.__histFlushAt||0)>60000){window.__histFlushAt=Date.now();try{idbSet('lpHistory',hist)}catch(e){}}
+  scheduleDaysWrite();   // 全量 days 写 IndexedDB（1.2 秒防抖；未就绪时自动跳过）
   scheduleBackup();ensureCloud();if(_sbReady){clearTimeout(_syncTimer);_syncTimer=setTimeout(()=>{
     DB._updatedAt=Date.now();
-    const h=DB._history;DB._history=[];
-    try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){console.error('存储失败(可能配额满):',e.message)}
-    DB._history=h;
+    persistLocal(DB);
     cloudSync()
   },2000)}}
 
@@ -1676,7 +1773,7 @@ let _dirHandle=null,_backing=false;
 function idbOpen(){return new Promise((res,rej)=>{const r=indexedDB.open('lpBackup',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 async function idbSet(k,v){try{const db=await idbOpen();return new Promise((res,rej)=>{const tx=db.transaction('kv','readwrite');tx.objectStore('kv').put(v,k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error)})}catch(e){}}
 async function idbGet(k){try{const db=await idbOpen();return new Promise((res,rej)=>{const tx=db.transaction('kv','readonly');const rq=tx.objectStore('kv').get(k);rq.onsuccess=()=>res(rq.result);rq.onerror=()=>rej(rq.error)})}catch(e){return null}}
-async function scheduleBackup(){if(_backing)return;_backing=true;try{
+async function scheduleBackup(){if(!_daysReady)return;if(_backing)return;_backing=true;try{
   await idbSet('snapshot',DB);
   localStorage.setItem('lpLastBackup',new Date().toISOString());
   if(_dirHandle){const d=new Date();const fn='backup-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'-'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')+'.json';const fh=await _dirHandle.getFileHandle(fn,{create:true});const w=await fh.createWritable();await w.write(JSON.stringify(DB,null,2));await w.close();await cleanOldBackups()}
@@ -1739,7 +1836,10 @@ async function restoreApply(snap,label){
     alert(label+'（未连接云同步，云端未变）');
   }
 }
-async function restoreFromFile(){if(!_dirHandle){alert('请先连接备份目录');return}try{
+async function restoreFromFile(){
+  if(!_daysReady)await ensureDays();
+  if(!daysReadyOrWarn())return;
+  if(!_dirHandle){alert('请先连接备份目录');return}try{
   const files=[];for await(const entry of _dirHandle.values()){if(entry.name.match(/^backup-\d{4}-\d{2}-\d{2}-\d{4}\.json$/))files.push(entry.name)}
   if(!files.length){alert('备份目录中没有找到备份文件');return}
   files.sort().reverse();
@@ -2607,6 +2707,8 @@ function _sbMarkOk(iso){
   _sbClearErr();
 }
 async function sbInsert(syncKey){
+  if(!_daysReady){await ensureDays()}                       // 铁律②：残缺数据不得上传
+  if(!_daysReady)throw new Error('历史数据尚未载入，已取消本次上传');
   const payload=cloudPayload();payload._updatedAt=Date.now();
   const iso=new Date().toISOString();
   const r=await withTimeout(_sbApp.from('life_points').insert({sync_key:syncKey,data:await packCloud(payload),updated_at:iso}).select('sync_key'),45000,'首次上传');
@@ -2616,6 +2718,8 @@ async function sbInsert(syncKey){
 // 上传：包体已剔除 _history（历史只留本机）。用 .select('sync_key') 拿受影响行，
 // 一行都没更新到 = 云端还没有这条记录 → 自动改为新建，避免"更新成功但什么都没存"。
 async function sbPush(syncKey){
+  if(!_daysReady){await ensureDays()}
+  if(!_daysReady)throw new Error('历史数据尚未载入，已取消本次上传');
   const payload=cloudPayload();payload._updatedAt=Date.now();
   const iso=new Date().toISOString();
   const r=await withTimeout(_sbApp.from('life_points').update({data:await packCloud(payload),updated_at:iso}).eq('sync_key',syncKey).select('sync_key'),45000,'上传');
@@ -2637,6 +2741,7 @@ function scheduleNextPoll(){
 }
 // 一键诊断：把「连不上」拆成 读/下载/写 三步分别测，并报出本机与上传包体积
 async function syncDoctor(){
+  if(!_daysReady)await ensureDays();
   const L=[];
   L.push('【人生积分系统 · 云同步诊断】');
   L.push('时间：'+new Date().toLocaleString('zh-CN'));
@@ -2689,6 +2794,7 @@ async function syncDoctor(){
   try{
     const raw=localStorage.getItem(KEY)||'';
     L.push('⑦ 本地存储占用：'+(raw.length/1024).toFixed(0)+'KB 字符 ≈ '+(raw.length*2/1024/1024).toFixed(2)+'MB（配额约 5MB）'+(window.__lastLocalErr?('｜最近一次落盘失败：'+window.__lastLocalErr):''));
+    L.push('⑦a 数据分布：全量 '+Object.keys(DB.days||{}).length+' 天｜localStorage 热窗口 '+Object.keys(hotDays(DB.days)).length+' 天｜IndexedDB 已就绪：'+(_daysReady?(_daysInIdb?'是':'否（降级：全量仍存在 localStorage）'):'载入中'));
     // 配额是整站共享的：主数据之外还有合并前副本、同步状态等多个键，谁占得多必须看得见
     try{
       const ks=[];
@@ -2725,6 +2831,8 @@ function friendlyTs(t){ if(!t)return '0'; try{ return new Date(t).toLocaleString
 
 // 只读对账：拉云端 → 逐日逐项比对本机与云端，输出差异清单
 async function reconcile(){
+  if(!_daysReady)await ensureDays();
+  if(!daysReadyOrWarn())return;
   if(!_sbReady){ alert('请先连接云同步（设置区 → 配置云同步）'); return; }
   const sk=getSbSyncKey(); if(!sk){ alert('未设置同步密码'); return; }
   let cloudData=null,cloudUpdated='';
@@ -2822,6 +2930,7 @@ async function reconcile(){
 
 // 导出全部数据为 JSON 文件（可直接发给他人/换设备导入）
 function exportAllData(){
+  if(!daysReadyOrWarn())return;
   try{
     const payload={app:'life-points',appVersion:APP_VERSION,exportedAt:new Date().toISOString(),device:myDev(),data:DB};
     const txt=JSON.stringify(payload);
@@ -2837,6 +2946,7 @@ function exportAllData(){
 
 // 从 JSON 文件导入（覆盖本机；导入前自动把本机旧数据存进浏览器备份）
 function importAllData(){
+  if(!daysReadyOrWarn())return;
   const inp=document.createElement('input');
   inp.type='file';inp.accept='.json,application/json';inp.style.display='none';
   document.body.appendChild(inp);
@@ -2897,6 +3007,8 @@ async function checkNewVersion(){
 try{ setTimeout(checkNewVersion,4000); }catch(e){}
 
 async function cloudSync(){
+  if(!_daysReady){await ensureDays()}                       // 铁律②
+  if(!_daysReady)return;
   if(!_sbReady||_sbSyncing)return;
   const syncKey=getSbSyncKey();
   if(!syncKey)return;
@@ -3012,6 +3124,8 @@ function configCloud(){
 function forceSync(){if(_sbReady){cloudSync()}else{configCloud()}}
 // 显式同步（以本机为准）：用本机数据直接覆盖云端，不做并集合并。skipConfirm=true 时静默执行（供恢复/清零等内部流程调用）
 async function overwriteCloudFromLocal(skipConfirm){
+  if(!_daysReady)await ensureDays();
+  if(!daysReadyOrWarn())return;
   if(!_sbReady){alert('请先配置并连接云同步');return}
   const syncKey=getSbSyncKey();if(!syncKey){alert('未设置同步密码');return}
   if(!skipConfirm){if(!confirm('确定用【本机数据】覆盖云端？\n\n云端当前内容将被替换为你的本机数据。\n（旧云端会自动存入「云端历史」，日后可经「云端历史恢复」找回）'))return;}
@@ -3033,6 +3147,8 @@ async function overwriteCloudFromLocal(skipConfirm){
 }
 // 显式同步（以云为准）：用云端数据直接覆盖本机，不做并集合并
 async function restoreLocalFromCloud(){
+  if(!_daysReady)await ensureDays();
+  if(!daysReadyOrWarn())return;
   if(!_sbReady){alert('请先配置并连接云同步');return}
   const syncKey=getSbSyncKey();if(!syncKey){alert('未设置同步密码');return}
   if(!confirm('确定用【云端数据】合并进本机？\n\n云端有的、本机缺的内容会补进来；本机已有的内容一律保留、不会被覆盖。\n（本机旧数据会先存入浏览器内备份，可经「从浏览��恢复」找回）'))return;
@@ -5482,6 +5598,7 @@ function xlsSheet(name,rows){
   return '<Worksheet ss:Name="'+xmlEsc(name)+'"><Table>'+rows.join('')+'</Table></Worksheet>';
 }
 function exportExcel(){
+  if(!daysReadyOrWarn())return;
   const sheets=[];
   // Sheet 1: 积分明细
   const earnRows=[xlsRow(['日期','主目录','项目','分值','类型'])];
@@ -5549,6 +5666,8 @@ async function resetConfirm(){
   // 专注计时数据存在独立的 localStorage 键（lpFocus），不属于 DB，必须单独清，
   // 否则清空后侧边胶囊里还挂着上一份数据的计时任务（甚至可继续打卡进新账，凭空多分）。
   clearFocus();
+  // days 全量在 IndexedDB 里，清空时必须一并清掉，否则重开页面会被 ensureDays 原样拉回来
+  try{await idbSetOK('daysAll',{});await idbSet('snapshot',DB);await idbSet('lpHistory',[])}catch(e){}
   if(_sbReady){
     persistLocal(DB);
     render();
@@ -5595,7 +5714,7 @@ function doAuth(){
     sessionStorage.setItem(ACCESS_AUTHED,'1');
     document.getElementById('authGate').classList.add('hidden');
     initTodoSystem();
-    render();initBackup();initCloud().then(()=>{repairAutoDupes();autoRedeemDaily();dataGuard(DB,'init')});
+    render();initBackup();ensureDays().then(function(){initCloud().then(()=>{repairAutoDupes();autoRedeemDaily();dataGuard(DB,'init')})});
     initFocus();
     return;
   }
@@ -5603,7 +5722,7 @@ function doAuth(){
     sessionStorage.setItem(ACCESS_AUTHED,'1');
     document.getElementById('authGate').classList.add('hidden');
     initTodoSystem();
-    render();initBackup();initCloud().then(()=>{repairAutoDupes();autoRedeemDaily();dataGuard(DB,'init')});
+    render();initBackup();ensureDays().then(function(){initCloud().then(()=>{repairAutoDupes();autoRedeemDaily();dataGuard(DB,'init')})});
     initFocus();
   }else{
     document.getElementById('authErr').textContent='密码错误（密码存在当前设备浏览器，各设备独立）';
@@ -7989,6 +8108,9 @@ function initTodoSystem(){
 }
 installPWA();
 load();
+// days 冷热分离：load() 只拿到最近 120 天，这里立刻异步补齐全量（与输密码并行），
+// 补完会重绘一次；在此之前云同步/导出/文件夹备份都被拦住，不会用残缺数据覆盖好数据。
+ensureDays();
 applyTheme(getTheme());
 applyDiscreet(isDiscreet());
 // 底部 tabbar、悬浮养成球等节点在本脚本之后才解析，DOM 就绪后再套一次（幂等：原文已缓存）
@@ -8009,7 +8131,7 @@ document.getElementById('datePick').addEventListener('change',e=>{
 initCollapse();
 if(isAuthed()){
   initTodoSystem();
-  render();initBackup();initCloud().then(()=>{repairAutoDupes();autoRedeemDaily();dataGuard(DB,'init')});
+  render();initBackup();ensureDays().then(function(){initCloud().then(()=>{repairAutoDupes();autoRedeemDaily();dataGuard(DB,'init')})});
   // 跨午夜自动补今日兑换：PWA/常驻标签页不会重新 load，autoRedeemDaily 只在打开时跑一次会漏掉当天。
   // 每分钟比对日期，一旦跨天就补跑（幂等：当天已有记录则会跳过，不会重复扣 32G）。
   (function(){
