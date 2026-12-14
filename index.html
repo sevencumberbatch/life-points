@@ -1569,7 +1569,7 @@ function load(){try{const r=localStorage.getItem(KEY);if(r){DB=JSON.parse(r);
    背景：曾因手机 PWA/浏览器缓存了旧 index.html，导致统计区渲染异常（兑换记录"对不上"）。
    此后每次发布新版本递增 APP_VERSION；用户打开时若发现版本变化，提示完全关闭重开，
    确保跑的是最新代码，避免旧缓存残留造成同类显示问题。 */
-const APP_VERSION='2026-12-03-78';
+const APP_VERSION='2026-12-14-79';
 try{
   const lastVer=localStorage.getItem('lpVer');
   if(lastVer&&lastVer!==APP_VERSION){
@@ -1594,6 +1594,30 @@ function trimHistory(arr){
   while(arr.length>3&&JSON.stringify(arr).length>9000000)arr.shift();
   return arr;
 }
+// 统一落盘入口：历史快照只存 IndexedDB，绝不能跟着主数据进 localStorage。
+// 事故（2026-12-14 诊断）：云同步的合并分支在落盘时直接 JSON.stringify(DB)，
+//   把 1838KB 历史一起写了进去 → 3085KB 字符 ≈ 6.2MB，超过 5MB 配额 → setItem 抛错
+//   → 同步在「合并后落盘」这一步就断了，之后才轮到的上传根本没执行。
+//   表现极具误导性：① 读、② 下载、③ 写权限、④ 真实上传全部 ✅，但 ⑧ 显示连续失败、
+//   上次成功停在几天前。所以凡是写主数据，一律走这里，不允许在别处直接 setItem。
+// 序列化主数据时永远剔除 _history（历史快照只存 IndexedDB，体积动辄 1.8MB）。
+// 用浅拷贝而不是「临时清空再还原」：后者序列化出来的 JSON 里仍带着 "_history":[]，
+// 而且一旦中途抛错，DB 上的历史就有被清空的风险。
+function stripHistJson(db){
+  const t=db||DB,o={};
+  for(const k in t){if(k!=='_history')o[k]=t[k]}
+  return JSON.stringify(o);
+}
+function persistLocal(db){
+  let err='';
+  try{localStorage.setItem(KEY,stripHistJson(db))}
+  catch(e){err=(e&&e.message)||String(e)}
+  window.__lastLocalErr=err;
+  if(err)try{console.error('本地落盘失败:',err)}catch(_){}
+  return !err;
+}
+// 合并前的安全副本：同样不能带历史，否则单这一项就能吃掉 3MB 配额
+function preMergeBackup(){try{localStorage.setItem('lpSyncPreMergeBackup',stripHistJson(DB))}catch(e){}}
 function save(){clearNtStreakCache();sanitizeCounters(DB);DB._updatedAt=DB._updatedAt||Date.now();
   // 历史快照每条都含完整 days，体积可达上 MB；放在 localStorage 里会把 5MB 配额吃满，
   // 导致主数据写不进去（setItem 抛 exceeded the quota，改动直接丢失）。
@@ -1605,7 +1629,11 @@ function save(){clearNtStreakCache();sanitizeCounters(DB);DB._updatedAt=DB._upda
   catch(e){console.error('存储失败(可能配额满):',e.message)}
   DB._history=hist;
   if(!mainOk){
-    alert('⚠️ 本地存储空间不足，改动无法保存！\n请到「备份与恢复」先导出数据，再清理较早日期的记录。');
+    // 主数据写不进去时，至少把整包（含历史）存进 IndexedDB —— 否则一关页面改动就全没了。
+    // 原来这里直接 return，连快照都不写，是最容易被忽略的一处丢失风险。
+    try{idbSet('snapshot',DB);idbSet('lpHistory',hist)}catch(e){}
+    window.__lastLocalErr=(window.__lastLocalErr||'')||'localStorage 配额已满';
+    alert('⚠️ 本地存储空间不足，改动无法保存到浏览器！\n已临时存入浏览器大容量备份，请到「备份与恢复」导出数据文件，再清理较早日期的记录。');
     return;
   }
   // 只有确实有历史时才写；且做 60 秒节流——每条快照约 1MB，每次保存都写十几 MB 会拖慢手机
@@ -1702,7 +1730,7 @@ async function restoreApply(snap,label){
   DB._updatedAt=Date.now();
   DB._forced={ver:Date.now().toString(36)+Math.random().toString(36).slice(2,7),at:new Date().toISOString()}; // 权威版本标记：其他设备同步时整包覆盖一次，之后系统照常自动运行
   if(_sbReady){
-    localStorage.setItem(KEY,JSON.stringify(DB));
+    persistLocal(DB);
     render();
     await overwriteCloudFromLocal(true);
     alert(label+'，并已上传云端成为最新版。其他设备下次同步后会自动更新为该版本。');
@@ -2548,6 +2576,7 @@ function withTimeout(p,ms,label){
 function humanErr(e){
   const m=(e&&e.message)?e.message:String(e);
   if(e&&e._gzFail)return m+'（本机数据未改动，请稍后重试）';
+  if(/quota|exceeded the quota/i.test(m))return '本机存储空间不足（localStorage 配额已满），这次改动没能落盘';
   if(e&&e._timeout)return /超时/.test(m)?m:('网络超时：'+(e&&e._label?e._label:'请求')+'没有响应');
   if(/Failed to fetch|NetworkError|Load failed|network error|ERR_/i.test(m))return '连不上云端服务器（断网、代理/VPN 异常，或该域名被拦截）';
   if(/Invalid API key|No API key|apikey/i.test(m))return 'API Key 无效（可能已重置，请在「同步设置」里重新填写）';
@@ -2570,7 +2599,7 @@ function _sbMarkOk(iso){
   DB._updatedAt=Date.now();
   _sbCloudTsMs=Date.parse(iso)||Date.now();
   _sbLocalSig=contentSig();
-  try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}
+  persistLocal(DB);
   try{localStorage.setItem('lpSbCloudTs',String(_sbCloudTsMs));localStorage.setItem('lpSbLocalSig',_sbLocalSig)}catch(e){}
   localStorage.setItem(SB_LASTSYNC,new Date().toISOString());
   _sbSetCloudBal(balanceOf(DB));_sbLastCheckAt=Date.now();   // -49：推送成功后云端内容=本机内容，可直接对账
@@ -2659,9 +2688,16 @@ async function syncDoctor(){
   // 真正决定会不会写失败的是 localStorage 实际占用量（UTF-16 计，1 字符 2 字节）
   try{
     const raw=localStorage.getItem(KEY)||'';
-    L.push('⑦ 本地存储占用：'+(raw.length/1024).toFixed(0)+'KB 字符 ≈ '+(raw.length*2/1024/1024).toFixed(2)+'MB（配额约 5MB）');
+    L.push('⑦ 本地存储占用：'+(raw.length/1024).toFixed(0)+'KB 字符 ≈ '+(raw.length*2/1024/1024).toFixed(2)+'MB（配额约 5MB）'+(window.__lastLocalErr?('｜最近一次落盘失败：'+window.__lastLocalErr):''));
+    // 配额是整站共享的：主数据之外还有合并前副本、同步状态等多个键，谁占得多必须看得见
+    try{
+      const ks=[];
+      for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);ks.push([k,(localStorage.getItem(k)||'').length])}
+      ks.sort(function(a,b){return b[1]-a[1]});
+      L.push('⑦b 键占用：'+ks.slice(0,6).map(function(x){return x[0]+' '+(x[1]/1024).toFixed(0)+'KB'}).join(' / '));
+    }catch(e){}
   }catch(e){}
-  L.push('⑧ 上次成功同步：'+(lastCloudSync()?new Date(lastCloudSync()).toLocaleString('zh-CN'):'从未')+'｜连续失败：'+(_sbFailN||0)+' 次');
+  L.push('⑧ 上次成功同步：'+(lastCloudSync()?new Date(lastCloudSync()).toLocaleString('zh-CN'):'从未')+'｜连续失败：'+(_sbFailN||0)+' 次'+(_sbLastErr?('｜最近错误：'+_sbLastErr+(_sbErrAt?(' @ '+new Date(_sbErrAt).toLocaleTimeString('zh-CN')):'')):''));
   const txt=L.join('\n');
   try{console.log(txt)}catch(e){}
   try{if(navigator.clipboard&&navigator.clipboard.writeText)await navigator.clipboard.writeText(txt)}catch(e){}
@@ -2818,7 +2854,7 @@ function importAllData(){
         const days=Object.keys(data.days).length;
         const bal=balanceOf(JSON.parse(JSON.stringify(data)));
         if(!confirm('导入文件：'+f.name+'\n含 '+days+' 天数据，余额 '+bal+'\n\n⚠️ 将【覆盖本机当前数据】。\n本机当前数据会先存入浏览器备份（可经「从浏览器恢复」找回）。\n\n确定继续？'))return;
-        try{ localStorage.setItem('lpSyncPreMergeBackup',JSON.stringify(DB)); }catch(e){}
+        try{ preMergeBackup(); }catch(e){}
         const oldLocal=JSON.parse(JSON.stringify(DB));delete oldLocal._history;
         let hist=Array.isArray(data._history)?data._history.slice():(DB._history||[]).slice();
         hist.push({data:oldLocal,updated_at:new Date().toISOString(),ts:Date.now()});
@@ -2895,14 +2931,14 @@ async function cloudSync(){
     const cf=(cloudData._forced&&cloudData._forced.ver)||null;
     const lf=DB._forced&&DB._forced.ver;
     if(cf&&lf!==cf&&DB._forcedSeen!==cf){
-      try{localStorage.setItem('lpSyncPreMergeBackup',JSON.stringify(DB))}catch(e){}
+      preMergeBackup();
       let mForce;
       try{mForce=mergeSyncData(DB,cloudData)}catch(e){mForce=DB}
       mForce._forced=null;
       mForce._forcedSeen=cf;
       mForce._history=prevHist;
       DB=mForce;
-      try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}
+      persistLocal(DB);
       render();
       await sbPush(syncKey);
       return;
@@ -2913,13 +2949,13 @@ async function cloudSync(){
     if(lf){
       sanitizeCounters(DB); // -32：整包上传前先钳制，避免把越界计数写回云端
       DB._forced=null;
-      try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){}
+      persistLocal(DB);
       render();
       await sbPush(syncKey);
       return;
     }
     // 安全：合并前把本地整包留一个快照（升级保护，防止任何意外）
-    try{localStorage.setItem('lpSyncPreMergeBackup',JSON.stringify(DB))}catch(e){}
+    preMergeBackup();
     // 合并：基于本地，补入云端新内容（days 按 _ts 逐天合并 + 集合去重并集）
     const _balBefore49=Math.round(balanceOf(DB)*10)/10;   // -49：合并前后对比，有变化时提示
     const merged=dataGuard(mergeSyncData(DB,cloudData),'sync'); // -32：合并后跑自检+钳制，异常不落盘
@@ -2933,7 +2969,7 @@ async function cloudSync(){
     merged._updatedAt=Date.now();
     DB=merged;
     settleCarry();
-    localStorage.setItem(KEY,JSON.stringify(DB));
+    persistLocal(DB);
     await sbPush(syncKey);
     _sbToastBal(_balBefore49);
     render();
@@ -2991,7 +3027,7 @@ async function overwriteCloudFromLocal(skipConfirm){
     }
     DB._updatedAt=Date.now();
     await sbPush(syncKey); // -47：统一走带超时的上传（历史只留本机，不再上传 410KB 整包）
-    localStorage.setItem(KEY,JSON.stringify(DB));await scheduleBackup();render();
+    persistLocal(DB);await scheduleBackup();render();
     if(!skipConfirm)alert('已用本机数据覆盖云端。');
   }catch(e){_sbLastErr=(e&&e.message)?e.message:String(e);alert('覆盖失败：'+_sbLastErr);renderBackup()}
 }
@@ -3005,7 +3041,7 @@ async function restoreLocalFromCloud(){
     if(error)throw error;
     if(!rows||rows.length===0){alert('云端暂无数据，无法恢复');return}
     const cloudData=JSON.parse(JSON.stringify(await unpackCloudData(rows[0].data)));
-    try{localStorage.setItem('lpSyncPreMergeBackup',JSON.stringify(DB))}catch(e){}
+    preMergeBackup();
     const oldLocal=JSON.parse(JSON.stringify(DB));delete oldLocal._history;
     let hist=cloudData._history||DB._history||[];
     hist.push({data:oldLocal,updated_at:new Date().toISOString(),ts:Date.now()});
@@ -3018,7 +3054,7 @@ async function restoreLocalFromCloud(){
     catch(e){ merged=DB; }
     merged._history=hist;merged._updatedAt=Date.now();
     DB=merged;DB._forced={ver:Date.now().toString(36)+Math.random().toString(36).slice(2,7),at:new Date().toISOString()}; // 以云为准恢复 → 权威版本
-    localStorage.setItem(KEY,JSON.stringify(DB));await scheduleBackup();render();
+    persistLocal(DB);await scheduleBackup();render();
     await sbPush(syncKey); // -47：统一走带超时的上传
     alert('已用云端数据合并进本机（本机已有内容已保留）。');
   }catch(e){_sbLastErr=(e&&e.message)?e.message:String(e);alert('恢复失败：'+_sbLastErr);renderBackup()}
@@ -5415,7 +5451,7 @@ function importData(e){
     if(obj.usedBuffs!==undefined&&(!Array.isArray(obj.usedBuffs)||obj.usedBuffs.some(x=>typeof x!=='string'))){alert('导入失败：usedBuffs 字段格式不对（原数据未动）');return}
     if(obj.meta!==undefined&&(typeof obj.meta!=='object'||Array.isArray(obj.meta))){alert('导入失败：meta 字段格式不对（原数据未动）');return}
     try{
-      localStorage.setItem(KEY,JSON.stringify(obj));
+      persistLocal(obj);
       load(); // 复用统一的旧版数据迁移逻辑
       // 导入后必须重跑待办系统的「滚动初始化」：
       // 导入的 lastTodoDate 可能远早于今天，若不 roll，待办页仍按导入前的内存态展示（旧任务残留、新一天不生成），
@@ -5514,7 +5550,7 @@ async function resetConfirm(){
   // 否则清空后侧边胶囊里还挂着上一份数据的计时任务（甚至可继续打卡进新账，凭空多分）。
   clearFocus();
   if(_sbReady){
-    localStorage.setItem(KEY,JSON.stringify(DB));
+    persistLocal(DB);
     render();
     await overwriteCloudFromLocal(true); // 空数据直接覆盖云端，防止旧数据被合并拉回（旧云端存入云端历史可找回）
     alert('已清空本机与云端数据，从 0 开始。');
